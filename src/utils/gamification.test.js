@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   calculateLevel,
   calculateXpStats,
+  getAdventurerRank,
   toggleQuestCompletion,
   toggleQuestStep,
   toggleHabitCompletion,
@@ -28,6 +29,13 @@ test('calculateLevel and calculateXpStats level up every 100 XP', () => {
   assert.equal(stats.currentLevelXp, 45);
   assert.equal(stats.xpRemainingForNextLevel, 55);
   assert.equal(stats.progressPercentage, 45);
+
+  assert.equal(getAdventurerRank(1).title, 'Novice Scribe');
+  assert.equal(getAdventurerRank(3).title, 'Apprentice Seeker');
+  assert.equal(getAdventurerRank(5).title, 'Arcane Scholar');
+  assert.equal(getAdventurerRank(8).title, 'Vanguard Tactician');
+  assert.equal(getAdventurerRank(12).title, 'Grandmaster Sage');
+  assert.equal(getAdventurerRank(20).title, 'Mythic Archmage');
 });
 
 test('completing first quest or habit today increments Daily Strike by +1, adds XP, and updates updatedAt', () => {

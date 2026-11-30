@@ -108,6 +108,70 @@ export function calculateXpStats(totalXp) {
   };
 }
 
+export const ADVENTURER_RANKS = [
+  {
+    minLevel: 1,
+    maxLevel: 2,
+    title: 'Novice Scribe',
+    subtitle: 'Juru Tulis Pemula',
+    crest: 'scroll',
+    nextTitle: 'Apprentice Seeker (Lv. 3)',
+  },
+  {
+    minLevel: 3,
+    maxLevel: 4,
+    title: 'Apprentice Seeker',
+    subtitle: 'Penjelajah Aksara',
+    crest: 'compass',
+    nextTitle: 'Arcane Scholar (Lv. 5)',
+  },
+  {
+    minLevel: 5,
+    maxLevel: 7,
+    title: 'Arcane Scholar',
+    subtitle: 'Cendekiawan Arkana',
+    crest: 'book',
+    nextTitle: 'Vanguard Tactician (Lv. 8)',
+  },
+  {
+    minLevel: 8,
+    maxLevel: 11,
+    title: 'Vanguard Tactician',
+    subtitle: 'Ahli Strategi',
+    crest: 'swords',
+    nextTitle: 'Grandmaster Sage (Lv. 12)',
+  },
+  {
+    minLevel: 12,
+    maxLevel: 17,
+    title: 'Grandmaster Sage',
+    subtitle: 'Mahaguru Menara Emas',
+    crest: 'shield',
+    nextTitle: 'Mythic Archmage (Lv. 18)',
+  },
+  {
+    minLevel: 18,
+    maxLevel: 9999,
+    title: 'Mythic Archmage',
+    subtitle: 'Legenda Takdir Abadi',
+    crest: 'crown',
+    nextTitle: 'Puncak Legenda',
+  },
+];
+
+/**
+ * Returns the RPG Adventurer Rank metadata for a given player level.
+ * @param {number} level
+ */
+export function getAdventurerRank(level = 1) {
+  const safeLevel = Math.max(1, Number(level) || 1);
+  return (
+    ADVENTURER_RANKS.find(
+      (r) => safeLevel >= r.minLevel && safeLevel <= r.maxLevel
+    ) || ADVENTURER_RANKS[ADVENTURER_RANKS.length - 1]
+  );
+}
+
 /**
  * Checks whether the player has already earned their Daily Strike today.
  * @param {string|null} lastStrikeDate YYYY-MM-DD

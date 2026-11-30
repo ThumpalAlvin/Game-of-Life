@@ -1,32 +1,20 @@
 import React, { useState } from 'react';
 import {
-  CheckSquare,
-  Square,
-  Zap,
+  Check,
   Trash2,
-  Award,
   Clock,
   Coffee,
   FastForward,
   Plus,
-  Target,
   X,
-  Map,
-  ChevronDown,
-  ChevronUp,
-  ListChecks,
-  Tag,
 } from 'lucide-react';
 import { normalizeQuest } from '../utils/questDetails';
-
-const CATEGORY_STYLES = {
-  Intelligence: 'bg-indigo-50 text-indigo-700 ring-indigo-200/60',
-  Vitality: 'bg-emerald-50 text-emerald-700 ring-emerald-200/60',
-  Wisdom: 'bg-sky-50 text-sky-700 ring-sky-200/60',
-  Discipline: 'bg-violet-50 text-violet-700 ring-violet-200/60',
-  Mindfulness: 'bg-amber-50 text-amber-700 ring-amber-200/60',
-  Custom: 'bg-slate-100 text-slate-700 ring-slate-200/60',
-};
+import {
+  IconCrossedSwords,
+  IconScrollBook,
+  IconSparkleRune,
+  IconChevron,
+} from './RpgIcons';
 
 export default function DailyQuestsSection({
   quests,
@@ -38,10 +26,10 @@ export default function DailyQuestsSection({
   onAdvanceDay = null,
   onOpenRoadmapTab = null,
 }) {
-  // Track which quest cards are expanded to show objective, keyConcepts & steps
+  // Expand the first incomplete quest by default so the journal feels alive but uncluttered
   const [expandedQuestIds, setExpandedQuestIds] = useState(() => {
-    const firstId = quests?.[0]?.id;
-    return firstId ? { [firstId]: true } : {};
+    const firstActive = quests?.find((q) => !q.completed) || quests?.[0];
+    return firstActive ? { [firstActive.id]: true } : {};
   });
 
   // Add manual quest form state
@@ -50,7 +38,7 @@ export default function DailyQuestsSection({
   const [objective, setObjective] = useState('');
   const [stepsText, setStepsText] = useState('');
   const [conceptsText, setConceptsText] = useState('');
-  const [xp, setXp] = useState(30);
+  const [xp, setXp] = useState(35);
   const [estimatedMinutes, setEstimatedMinutes] = useState(30);
   const [category, setCategory] = useState('Intelligence');
 
@@ -102,7 +90,7 @@ export default function DailyQuestsSection({
       objective: objective.trim(),
       steps: customSteps,
       keyConcepts: customConcepts,
-      xp: Math.max(5, Number(xp) || 30),
+      xp: Math.max(5, Number(xp) || 35),
       estimatedMinutes: Math.max(5, Number(estimatedMinutes) || 30),
       category,
     });
@@ -116,75 +104,45 @@ export default function DailyQuestsSection({
 
   return (
     <section
-      aria-label="Daily Quests List"
-      className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm sm:p-7"
+      aria-label="Daily Quests Journal"
+      className="rpg-surface rounded-2xl p-5 sm:p-6"
     >
-      {/* Header */}
-      <div className="flex flex-col gap-3 border-b border-slate-100 pb-5 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h2 className="text-lg font-bold text-slate-900 sm:text-xl">
-              Daily Quests (Misi Harian)
-            </h2>
-            {roadmap && (
-              <button
-                type="button"
-                onClick={onOpenRoadmapTab}
-                className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-bold text-indigo-700 ring-1 ring-indigo-200/60 transition hover:bg-indigo-100"
-              >
-                <Map className="h-3 w-3" />
-                Hari ke-{currentDayNum} / {totalDaysNum}
-              </button>
-            )}
-            {isRestDay && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2.5 py-0.5 text-xs font-bold text-sky-800">
-                <Coffee className="h-3 w-3" />
-                Rest / Recovery Day
-              </span>
-            )}
-            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
-              {completedCount} / {totalCount} Selesai
-            </span>
+      {/* Journal Section Header */}
+      <div className="flex flex-col gap-3 border-b border-[var(--border-ornate)] pb-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-start gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-amber-500/40 bg-amber-500/15 text-amber-400">
+            <IconCrossedSwords className="h-5 w-5" />
           </div>
-          <p className="mt-1 text-xs text-slate-500">
-            {currentRoadmapDay
-              ? `Fokus Hari ke-${currentDayNum} (${currentRoadmapDay.dayName}): ${currentRoadmapDay.milestoneTitle} • Klik kartu misi untuk membuka rincian Objective & Steps.`
-              : 'Klik pada kartu misi untuk melihat rincian Objective, Key Concepts, dan mencentang langkah kerja mikro (Steps).'}
-          </p>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-rpg-serif text-lg font-bold text-[var(--text-primary)] sm:text-xl">
+                Lembar Misi Harian
+              </h2>
+              <span className="rounded-full border border-amber-500/35 bg-amber-500/15 px-2.5 py-0.5 text-xs font-extrabold text-amber-400">
+                {completedCount}/{totalCount} Selesai
+              </span>
+            </div>
+            <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+              {currentRoadmapDay
+                ? `Hari ke-${currentDayNum} (${currentRoadmapDay.dayName}) • ${totalEstimatedMinutes} mnt • +${totalEarnedToday}/${totalAvailableXp} XP`
+                : `Total durasi ${totalEstimatedMinutes} menit • +${totalEarnedToday}/${totalAvailableXp} XP hari ini`}
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {totalEstimatedMinutes > 0 && (
-            <span className="inline-flex items-center gap-1.5 rounded-xl bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-700">
-              <Clock className="h-3.5 w-3.5 text-slate-500" />
-              {totalEstimatedMinutes} Menit
-            </span>
-          )}
-          <div className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-50/80 px-3 py-1.5 text-xs font-semibold text-indigo-700 ring-1 ring-indigo-100">
-            <Award className="h-3.5 w-3.5 text-indigo-600" />
-            {totalEarnedToday} / {totalAvailableXp} XP
-          </div>
-
           <button
             type="button"
             onClick={() => setShowAddModal((prev) => !prev)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 shadow-sm transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700"
+            className="rpg-surface-inset inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold text-[var(--text-primary)] transition hover:border-amber-500/50 hover:text-amber-400"
           >
-            {showAddModal ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-            {showAddModal ? 'Tutup' : 'Tambah Misi'}
+            {showAddModal ? (
+              <X className="h-3.5 w-3.5" />
+            ) : (
+              <Plus className="h-3.5 w-3.5 text-amber-400" />
+            )}
+            <span>{showAddModal ? 'Tutup' : 'Tulis Misi'}</span>
           </button>
-
-          {onAdvanceDay && (!roadmap || currentDayNum < totalDaysNum) && (
-            <button
-              type="button"
-              onClick={onAdvanceDay}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-bold text-white shadow-sm transition hover:bg-indigo-600"
-              title="Pindah ke jadwal hari berikutnya (0 token)"
-            >
-              <FastForward className="h-3.5 w-3.5" />
-              Hari Berikutnya
-            </button>
-          )}
         </div>
       </div>
 
@@ -192,90 +150,104 @@ export default function DailyQuestsSection({
       {showAddModal && (
         <form
           onSubmit={handleCreateQuest}
-          className="mt-5 space-y-3.5 rounded-xl border border-indigo-100 bg-indigo-50/30 p-4 sm:p-5"
+          className="rpg-surface-inset mt-4 space-y-3.5 rounded-xl p-4"
         >
-          <h3 className="text-xs font-bold uppercase tracking-wider text-indigo-900">
-            ➕ Tambah Misi Harian Baru (Otomatis Membuat Objective &amp; Steps Jika Dikosongkan)
-          </h3>
+          <div className="flex items-center justify-between">
+            <h3 className="font-rpg-serif text-xs font-bold uppercase tracking-wider text-amber-400">
+              Tulis Kontrak Misi Baru
+            </h3>
+            <span className="text-[11px] text-[var(--text-muted)]">
+              Objective &amp; Steps otomatis dibuat jika dikosongkan
+            </span>
+          </div>
+
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                Judul Misi Harian <span className="text-rose-500">*</span>
+              <label className="block text-xs font-semibold text-[var(--text-secondary)]">
+                Judul Misi <span className="text-rose-400">*</span>
               </label>
               <input
                 type="text"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="Contoh: Implementasi Autentikasi JWT & Middleware"
-                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500"
+                className="mt-1 w-full rounded-xl border border-[var(--border-ornate)] bg-[var(--bg-card)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-amber-500"
                 autoFocus
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                Objective (Tujuan &amp; Target Output Nyata)
+              <label className="block text-xs font-semibold text-[var(--text-secondary)]">
+                Sasaran &amp; Target Output (Objective)
               </label>
               <input
                 type="text"
                 value={objective}
                 onChange={(e) => setObjective(e.target.value)}
                 placeholder="Opsional (otomatis dibuat jika kosong)"
-                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500"
+                className="mt-1 w-full rounded-xl border border-[var(--border-ornate)] bg-[var(--bg-card)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-amber-500"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                Langkah Kerja Mikro / Steps (1 baris = 1 langkah, opsional)
+              <label className="block text-xs font-semibold text-[var(--text-secondary)]">
+                Langkah Kerja Mikro / Steps (1 baris = 1 langkah)
               </label>
               <textarea
                 rows={2}
                 value={stepsText}
                 onChange={(e) => setStepsText(e.target.value)}
-                placeholder={'Buat endpoint login\nVerifikasi token di middleware\nUji dengan 2 skenario request'}
-                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs text-slate-900 outline-none focus:border-indigo-500"
+                placeholder={
+                  'Buat endpoint login\nVerifikasi token di middleware\nUji dengan 2 skenario request'
+                }
+                className="mt-1 w-full rounded-xl border border-[var(--border-ornate)] bg-[var(--bg-card)] px-3 py-2 text-xs text-[var(--text-primary)] outline-none focus:border-amber-500"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                Key Concepts (Pisahkan dengan koma, opsional)
+              <label className="block text-xs font-semibold text-[var(--text-secondary)]">
+                Rune / Key Concepts (Pisahkan dengan koma)
               </label>
               <input
                 type="text"
                 value={conceptsText}
                 onChange={(e) => setConceptsText(e.target.value)}
                 placeholder="Contoh: JWT, Middleware, REST Security"
-                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs text-slate-900 outline-none focus:border-indigo-500"
+                className="mt-1 w-full rounded-xl border border-[var(--border-ornate)] bg-[var(--bg-card)] px-3 py-2 text-xs text-[var(--text-primary)] outline-none focus:border-amber-500"
               />
               <div className="mt-2 grid grid-cols-3 gap-2">
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-600">Menit</label>
+                  <label className="block text-[10px] font-semibold text-[var(--text-muted)]">
+                    Durasi (Mnt)
+                  </label>
                   <input
                     type="number"
                     min={5}
                     value={estimatedMinutes}
                     onChange={(e) => setEstimatedMinutes(e.target.value)}
-                    className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold"
+                    className="mt-0.5 w-full rounded-lg border border-[var(--border-ornate)] bg-[var(--bg-card)] px-2.5 py-1.5 text-xs font-bold text-[var(--text-primary)]"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-600">XP</label>
+                  <label className="block text-[10px] font-semibold text-[var(--text-muted)]">
+                    Hadiah XP
+                  </label>
                   <input
                     type="number"
                     min={5}
                     value={xp}
                     onChange={(e) => setXp(e.target.value)}
-                    className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold"
+                    className="mt-0.5 w-full rounded-lg border border-[var(--border-ornate)] bg-[var(--bg-card)] px-2.5 py-1.5 text-xs font-bold text-amber-400"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-600">Kategori</label>
+                  <label className="block text-[10px] font-semibold text-[var(--text-muted)]">
+                    Atribut
+                  </label>
                   <select
                     value={category}
                     onChange={(e) => setCategory(e.target.value)}
-                    className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                    className="mt-0.5 w-full rounded-lg border border-[var(--border-ornate)] bg-[var(--bg-card)] px-2 py-1.5 text-xs text-[var(--text-primary)]"
                   >
                     <option value="Intelligence">Intelligence</option>
                     <option value="Discipline">Discipline</option>
@@ -291,31 +263,31 @@ export default function DailyQuestsSection({
             <button
               type="button"
               onClick={() => setShowAddModal(false)}
-              className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-600"
+              className="rounded-xl border border-[var(--border-ornate)] px-3.5 py-1.5 text-xs font-semibold text-[var(--text-secondary)]"
             >
               Batal
             </button>
             <button
               type="submit"
-              className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-indigo-700"
+              className="rpg-btn-gold rounded-xl px-4 py-1.5 text-xs font-bold"
             >
-              Simpan Misi
+              Segel &amp; Tambahkan Misi
             </button>
           </div>
         </form>
       )}
 
-      {/* Rest / Recovery Day Banner */}
+      {/* Rest / Recovery Day Sanctuary Banner */}
       {isRestDay && (
-        <div className="mt-5 flex flex-col justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50/80 p-4 text-sky-950 sm:flex-row sm:items-center">
+        <div className="mt-4 flex flex-col justify-between gap-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-4 sm:flex-row sm:items-center">
           <div className="flex items-start gap-3">
-            <Coffee className="mt-0.5 h-5 w-5 shrink-0 text-sky-600" />
+            <Coffee className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
             <div>
-              <p className="text-xs font-bold sm:text-sm">
-                Hari Istirahat (Rest / Recovery Day) — Daily Strike Kamu Aman!
+              <p className="font-rpg-serif text-xs font-bold text-emerald-300 sm:text-sm">
+                Sanctuary Rest Day — Lentera Streak Kamu Terlindungi
               </p>
-              <p className="mt-0.5 text-xs text-sky-800">
-                Hari ini tidak termasuk jadwal belajar aktifmu. Kamu boleh mengambil misi ringan opsional di bawah untuk tambahan XP, atau langsung lanjut ke hari berikutnya tanpa penalti streak.
+              <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                Hari ini adalah jadwal pemulihan. Kamu bisa mengambil misi ringan opsional di bawah atau langsung beranjak ke hari berikutnya tanpa kehilangan streak.
               </p>
             </div>
           </div>
@@ -324,7 +296,7 @@ export default function DailyQuestsSection({
             <button
               type="button"
               onClick={onAdvanceDay}
-              className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-xl bg-sky-700 px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-sky-800 sm:self-center"
+              className="rpg-btn-gold inline-flex shrink-0 items-center gap-1.5 self-start rounded-xl px-3.5 py-2 text-xs font-bold sm:self-center"
             >
               <FastForward className="h-3.5 w-3.5" />
               Lanjut ke Hari ke-{currentDayNum + 1}
@@ -333,24 +305,22 @@ export default function DailyQuestsSection({
         </div>
       )}
 
-      {/* Expandable Quests List */}
+      {/* Clean Quest Scroll Cards */}
       {quests.length === 0 ? (
-        <div className="my-8 rounded-xl border border-dashed border-slate-200 bg-slate-50/50 p-8 text-center">
-          <p className="text-sm font-medium text-slate-600">
-            Belum ada misi harian di daftar ini.
+        <div className="rpg-surface-inset my-6 rounded-xl border-dashed p-8 text-center">
+          <IconScrollBook className="mx-auto h-8 w-8 text-amber-400/70" />
+          <p className="font-rpg-serif mt-2 text-sm font-bold text-[var(--text-primary)]">
+            Lembar Misi Hari Ini Masih Kosong
           </p>
-          <p className="mt-1 text-xs text-slate-500">
-            Klik tombol <strong>Tambah Misi</strong> di atas atau buka menu <strong>Smart Roadmap &amp; Planner</strong> di Navbar untuk men-generate kurikulum harian.
+          <p className="mt-1 text-xs text-[var(--text-muted)]">
+            Klik tombol <strong>Tulis Misi</strong> di atas atau buka tab <strong>Peta Kampanye (Roadmap)</strong> untuk menempa jadwal harianmu.
           </p>
         </div>
       ) : (
-        <ul className="mt-5 space-y-3.5">
+        <ul className="mt-4 space-y-3">
           {quests.map((rawQuest) => {
             const quest = normalizeQuest(rawQuest);
             const isExpanded = Boolean(expandedQuestIds[quest.id]);
-            const badgeStyle =
-              CATEGORY_STYLES[quest.category] ||
-              'bg-slate-100 text-slate-700 ring-slate-200';
             const steps = Array.isArray(quest.steps) ? quest.steps : [];
             const completedStepsCount = steps.filter((s) => s.completed).length;
             const keyConcepts = Array.isArray(quest.keyConcepts)
@@ -360,36 +330,30 @@ export default function DailyQuestsSection({
             return (
               <li
                 key={quest.id}
-                className={`rounded-xl border transition-all duration-200 ${
+                className={`overflow-hidden rounded-xl border transition-all duration-200 ${
                   quest.completed
-                    ? 'border-emerald-200/90 bg-emerald-50/30'
-                    : quest.isOptional
-                    ? 'border-sky-200/90 bg-sky-50/20'
-                    : 'border-slate-200/90 bg-white hover:border-indigo-200'
+                    ? 'border-emerald-500/40 bg-emerald-500/10'
+                    : 'border-[var(--border-ornate)] bg-[var(--bg-inset)] hover:border-amber-500/50'
                 }`}
               >
-                {/* Top Row of Quest Card */}
-                <div className="flex items-start justify-between gap-3 p-4">
-                  <div className="flex flex-1 items-start gap-3.5">
-                    {/* Main Quest Completion Checkbox */}
+                {/* Compact Quest Scroll Header */}
+                <div className="flex items-start justify-between gap-3 p-3.5 sm:p-4">
+                  <div className="flex flex-1 items-start gap-3">
+                    {/* Wax Seal / Golden Crest Checkbox */}
                     <button
                       type="button"
                       onClick={() => onToggleQuest(quest.id)}
                       aria-label={`Tandai misi ${quest.title} selesai`}
-                      className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md transition-colors ${
+                      className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border transition-all ${
                         quest.completed
-                          ? 'text-emerald-600'
-                          : 'text-slate-400 hover:text-indigo-600'
+                          ? 'border-emerald-400 bg-emerald-500 text-slate-950 shadow-[0_0_12px_rgba(16,185,129,0.45)]'
+                          : 'border-amber-500/45 bg-[var(--bg-card)] text-transparent hover:border-amber-400'
                       }`}
                     >
-                      {quest.completed ? (
-                        <CheckSquare className="h-5 w-5 fill-emerald-600 text-white" />
-                      ) : (
-                        <Square className="h-5 w-5" />
-                      )}
+                      <Check className="h-3.5 w-3.5 stroke-[3]" />
                     </button>
 
-                    {/* Clickable Area to Expand / Collapse Details */}
+                    {/* Clickable Quest Title & Compact Meta */}
                     <div
                       role="button"
                       tabIndex={0}
@@ -403,119 +367,116 @@ export default function DailyQuestsSection({
                       className="flex-1 cursor-pointer select-none"
                     >
                       <p
-                        className={`text-sm font-bold leading-snug transition-colors sm:text-base ${
+                        className={`text-sm font-bold leading-snug transition-colors sm:text-[15px] ${
                           quest.completed
-                            ? 'text-slate-500 line-through decoration-emerald-500/70'
-                            : 'text-slate-900'
+                            ? 'text-[var(--text-muted)] line-through decoration-emerald-500/70'
+                            : 'text-[var(--text-primary)]'
                         }`}
                       >
                         {quest.title}
                       </p>
 
-                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                      {/* Clean single-line metadata without badge clutter */}
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)]">
                         {quest.category && (
-                          <span
-                            className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset ${badgeStyle}`}
-                          >
+                          <span className="font-semibold text-amber-400/90">
                             {quest.category}
                           </span>
                         )}
                         {quest.estimatedMinutes && (
-                          <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
-                            <Clock className="h-3 w-3 text-slate-500" />
-                            {quest.estimatedMinutes} Menit
-                          </span>
+                          <>
+                            <span>•</span>
+                            <span className="inline-flex items-center gap-1">
+                              <Clock className="h-3 w-3" />
+                              {quest.estimatedMinutes} mnt
+                            </span>
+                          </>
                         )}
                         {steps.length > 0 && (
-                          <span
-                            className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold ${
-                              completedStepsCount === steps.length
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-indigo-50 text-indigo-700'
-                            }`}
-                          >
-                            <ListChecks className="h-3 w-3" />
-                            Steps: {completedStepsCount}/{steps.length}
-                          </span>
+                          <>
+                            <span>•</span>
+                            <span
+                              className={`font-semibold ${
+                                completedStepsCount === steps.length
+                                  ? 'text-emerald-400'
+                                  : 'text-[var(--text-secondary)]'
+                              }`}
+                            >
+                              {completedStepsCount}/{steps.length} Langkah
+                            </span>
+                          </>
                         )}
                         {quest.isOptional && (
-                          <span className="inline-flex items-center rounded-md bg-sky-100 px-2 py-0.5 text-[11px] font-semibold text-sky-800">
-                            Opsional (Rest Day)
-                          </span>
-                        )}
-                        {quest.completed && (
-                          <span className="text-[11px] font-semibold text-emerald-700">
-                            ✓ Misi Selesai (+{quest.xp} XP)
-                          </span>
+                          <>
+                            <span>•</span>
+                            <span className="text-emerald-400">Opsional</span>
+                          </>
                         )}
                       </div>
                     </div>
                   </div>
 
-                  {/* Right Controls: XP Badge, Expand Toggle, Delete */}
+                  {/* Right Side: Golden +XP Pill, Chevron & Delete */}
                   <div className="flex shrink-0 items-center gap-1.5">
                     <span
-                      className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-bold ${
+                      className={`inline-flex items-center rounded-lg border px-2.5 py-1 text-xs font-extrabold ${
                         quest.completed
-                          ? 'bg-emerald-100/80 text-emerald-800'
-                          : 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-100'
+                          ? 'border-emerald-500/40 bg-emerald-500/20 text-emerald-300'
+                          : 'border-amber-500/35 bg-amber-500/15 text-amber-400'
                       }`}
                     >
-                      <Zap className="h-3.5 w-3.5" />+{quest.xp} XP
+                      +{quest.xp} XP
                     </span>
 
                     <button
                       type="button"
                       onClick={() => toggleExpandQuest(quest.id)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-600 transition hover:bg-slate-100"
-                      title={isExpanded ? 'Tutup rincian misi' : 'Buka rincian misi'}
+                      className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] p-1.5 text-[var(--text-secondary)] transition hover:border-amber-500/40 hover:text-amber-400"
+                      title={
+                        isExpanded ? 'Lipat gulungan misi' : 'Buka rincian misi'
+                      }
                     >
-                      <span className="hidden sm:inline">
-                        {isExpanded ? 'Tutup' : 'Detail'}
-                      </span>
-                      {isExpanded ? (
-                        <ChevronUp className="h-3.5 w-3.5" />
-                      ) : (
-                        <ChevronDown className="h-3.5 w-3.5" />
-                      )}
+                      <IconChevron
+                        className="h-4 w-4"
+                        expanded={isExpanded}
+                      />
                     </button>
 
                     <button
                       type="button"
                       onClick={() => onDeleteQuest(quest.id)}
                       title="Hapus misi ini"
-                      className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
+                      className="rounded-lg p-1.5 text-[var(--text-muted)] transition hover:text-rose-400"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
                   </div>
                 </div>
 
-                {/* Expandable Detail Panel (Objective, Key Concepts & Micro Steps Checklist) */}
+                {/* Expanded Quest Scroll Details: Objective Quote, Rune Key Concepts & Vertical Step Timeline */}
                 {isExpanded && (
-                  <div className="border-t border-slate-200/70 bg-slate-50/70 px-4 py-3.5 sm:px-5">
-                    {/* 1. Objective */}
-                    <div className="rounded-xl border border-slate-200/80 bg-white p-3">
-                      <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-indigo-700">
-                        <Target className="h-3.5 w-3.5" />
-                        Objective &amp; Target Output Sesi Ini
+                  <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-card)]/75 px-4 py-4 sm:px-5">
+                    {/* 1. Quest Objective Box */}
+                    <div className="rounded-xl border-l-2 border-l-amber-500 bg-[var(--bg-inset)] p-3">
+                      <p className="flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-widest text-amber-400">
+                        <IconSparkleRune className="h-3.5 w-3.5" />
+                        Sasaran Sesi (Quest Objective)
                       </p>
-                      <p className="mt-1 text-xs leading-relaxed text-slate-700">
+                      <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
                         {quest.objective}
                       </p>
                     </div>
 
-                    {/* 2. Key Concepts */}
+                    {/* 2. Key Concepts Rune Pills */}
                     {keyConcepts.length > 0 && (
                       <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500">
-                          <Tag className="h-3 w-3 text-indigo-600" />
-                          Key Concepts:
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                          Rune Topik:
                         </span>
                         {keyConcepts.map((concept, idx) => (
                           <span
                             key={`${quest.id}-kc-${idx}`}
-                            className="rounded-md border border-indigo-200/80 bg-indigo-50/80 px-2 py-0.5 text-[11px] font-semibold text-indigo-800"
+                            className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold text-amber-300"
                           >
                             {concept}
                           </span>
@@ -523,47 +484,65 @@ export default function DailyQuestsSection({
                       </div>
                     )}
 
-                    {/* 3. Actionable Micro Steps Checklist */}
+                    {/* 3. Connected Vertical Step Timeline */}
                     {steps.length > 0 && (
-                      <div className="mt-3">
-                        <p className="mb-2 flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                          <span>Langkah Kerja Mikro (Sub-Tasks Checklist)</span>
-                          <span>
-                            {completedStepsCount} / {steps.length} Selesai
+                      <div className="mt-4">
+                        <div className="mb-2.5 flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
+                          <span>Urutan Langkah Kerja (Micro-Steps)</span>
+                          <span className="text-amber-400">
+                            {completedStepsCount}/{steps.length} Selesai
                           </span>
-                        </p>
-                        <ul className="space-y-1.5">
-                          {steps.map((step, sIdx) => (
-                            <li
-                              key={step.id || sIdx}
-                              className={`flex items-start gap-2.5 rounded-lg border px-3 py-2 text-xs transition ${
-                                step.completed
-                                  ? 'border-emerald-200 bg-emerald-50/60 text-slate-500 line-through'
-                                  : 'border-slate-200 bg-white text-slate-800 hover:border-indigo-200'
-                              }`}
-                            >
-                              <input
-                                id={`step-${quest.id}-${step.id}`}
-                                type="checkbox"
-                                checked={Boolean(step.completed)}
-                                onChange={() =>
-                                  onToggleQuestStep &&
-                                  onToggleQuestStep(quest.id, step.id)
-                                }
-                                className="mt-0.5 h-4 w-4 cursor-pointer rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-                              />
-                              <label
-                                htmlFor={`step-${quest.id}-${step.id}`}
-                                className="flex-1 cursor-pointer select-none leading-relaxed"
+                        </div>
+
+                        <ol className="relative ml-2.5 space-y-2 border-l-2 border-amber-500/25 pl-4">
+                          {steps.map((step, sIdx) => {
+                            const isStepDone = Boolean(step.completed);
+                            return (
+                              <li
+                                key={step.id || sIdx}
+                                className="relative"
                               >
-                                <strong className="font-semibold text-slate-600">
-                                  Langkah {sIdx + 1}:
-                                </strong>{' '}
-                                {step.text}
-                              </label>
-                            </li>
-                          ))}
-                        </ul>
+                                {/* Timeline Node */}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onToggleQuestStep &&
+                                    onToggleQuestStep(quest.id, step.id)
+                                  }
+                                  className={`absolute -left-[25px] top-1.5 flex h-4 w-4 items-center justify-center rounded-full border text-[9px] font-extrabold transition ${
+                                    isStepDone
+                                      ? 'border-emerald-400 bg-emerald-500 text-slate-950'
+                                      : 'border-amber-500/50 bg-[var(--bg-card)] text-amber-400 hover:border-amber-300'
+                                  }`}
+                                  aria-label={`Langkah ${sIdx + 1}`}
+                                >
+                                  {isStepDone ? '✓' : sIdx + 1}
+                                </button>
+
+                                <label
+                                  className={`flex cursor-pointer items-start gap-2.5 rounded-xl border px-3 py-2 text-xs transition ${
+                                    isStepDone
+                                      ? 'border-emerald-500/30 bg-emerald-500/10 text-[var(--text-muted)] line-through'
+                                      : 'border-[var(--border-subtle)] bg-[var(--bg-inset)] text-[var(--text-primary)] hover:border-amber-500/40'
+                                  }`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={isStepDone}
+                                    onChange={() =>
+                                      onToggleQuestStep &&
+                                      onToggleQuestStep(quest.id, step.id)
+                                    }
+                                    className="mt-0.5 h-3.5 w-3.5 cursor-pointer accent-amber-500"
+                                  />
+                                  <span className="flex-1 select-none leading-relaxed">
+                                    {step.text}
+                                  </span>
+                                </label>
+                              </li>
+                            );
+                          })}
+                        </ol>
                       </div>
                     )}
                   </div>

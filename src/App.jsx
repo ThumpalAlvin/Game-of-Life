@@ -1,31 +1,35 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
-  Gamepad2,
-  Sparkles,
-  Flame,
   AlertTriangle,
   CheckCircle2,
-  Map,
-  LayoutDashboard,
-  HeartHandshake,
   Key,
   X,
   RotateCcw,
-  Smartphone,
   Download,
   Columns,
 } from 'lucide-react';
-import EndGoalCard from './components/EndGoalCard';
 import PlayerStatsSection from './components/PlayerStatsSection';
 import SmartRoadmapPlanner from './components/SmartRoadmapPlanner';
 import DailyQuestsSection from './components/DailyQuestsSection';
 import GoodHabitsSection from './components/GoodHabitsSection';
 import SyncBackupModal from './components/SyncBackupModal';
 import {
+  IconScrollBook,
+  IconCompassMap,
+  IconPotionChalice,
+  IconSanctuarySync,
+  IconSunParchment,
+  IconMoonTavern,
+  IconCrossedSwords,
+  IconLanternFlame,
+  IconCrownRank,
+} from './components/RpgIcons';
+import {
   loadStateFromStorage,
   saveStateToStorage,
   getInitialState,
   calculateXpStats,
+  getAdventurerRank,
   hasEarnedStrikeToday,
   toggleQuestCompletion,
   toggleQuestStep,
@@ -45,10 +49,29 @@ import {
   syncProgressWithCloud,
 } from './utils/syncManager';
 
+const THEME_STORAGE_KEY = 'game_of_life_rpg_theme_v1';
+
 export default function App() {
   const [gameState, setGameState] = useState(() => loadStateFromStorage());
   const [activeTab, setActiveTab] = useState('dashboard'); // 'dashboard' | 'roadmap' | 'habits'
   const [banner, setBanner] = useState(null);
+
+  // Dual Mode Theme: 'tavern-dark' (Default) | 'parchment-light'
+  const [themeMode, setThemeMode] = useState(() => {
+    try {
+      return (
+        window.localStorage.getItem(THEME_STORAGE_KEY) || 'tavern-dark'
+      );
+    } catch {
+      return 'tavern-dark';
+    }
+  });
+
+  // Mobile Quick-Subtab Switcher on Dashboard ('quests' | 'rituals') so Poco X6 Pro users don't scroll endlessly
+  const [mobileJournalPane, setMobileJournalPane] = useState('quests');
+
+  // Floating +XP Shimmer Toast
+  const [floatingXp, setFloatingXp] = useState(null);
 
   // Xiaomi Pad 8 Tablet Landscape Split-View Toggle
   const [tabletSplitView, setTabletSplitView] = useState(true);
@@ -69,6 +92,16 @@ export default function App() {
   const [showSyncModal, setShowSyncModal] = useState(false);
   const [showConfirmResetModal, setShowConfirmResetModal] = useState(false);
   const hasRunOnLoadSync = useRef(false);
+
+  // Apply Dual Mode theme attribute to <html>
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', themeMode);
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, themeMode);
+    } catch {
+      // ignore storage errors
+    }
+  }, [themeMode]);
 
   // Sync every state update to localStorage (primary local cache)
   useEffect(() => {
@@ -93,7 +126,7 @@ export default function App() {
           setGameState(res.syncedState);
           setBanner({
             tone: 'emerald',
-            title: 'Cloud Sync Saat Buka Aplikasi Berhasil',
+            title: 'Sanctuary Cloud Sync Berhasil',
             message: res.message,
           });
         }
@@ -120,11 +153,35 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [banner]);
 
+  // Auto-clear floating XP shimmer
+  useEffect(() => {
+    if (!floatingXp) return;
+    const timer = setTimeout(() => setFloatingXp(null), 2200);
+    return () => clearTimeout(timer);
+  }, [floatingXp]);
+
   const xpStats = calculateXpStats(gameState.totalXp);
+  const rank = getAdventurerRank(xpStats.level);
   const hasStrikeToday = hasEarnedStrikeToday(
     gameState.lastStrikeDate,
     gameState.currentDate
   );
+
+  const toggleThemeMode = () => {
+    setThemeMode((prev) =>
+      prev === 'tavern-dark' ? 'parchment-light' : 'tavern-dark'
+    );
+  };
+
+  const triggerFloatingXp = (xpAmount, label, leveledUp = false, newLevel = null) => {
+    setFloatingXp({
+      id: Date.now(),
+      xpAmount,
+      label,
+      leveledUp,
+      newLevel,
+    });
+  };
 
   const handleInstallPwa = async () => {
     if (!deferredInstallPrompt) return;
@@ -163,11 +220,11 @@ export default function App() {
       tone: updatedInfo.source !== 'none' ? 'emerald' : 'slate',
       title:
         updatedInfo.source !== 'none'
-          ? 'Gemini API Key Berhasil Disimpan!'
+          ? 'Rune Gemini AI Key Disimpan!'
           : 'Gemini API Key Dihapus',
       message:
         updatedInfo.source !== 'none'
-          ? 'Sekarang kamu bisa membuat kurikulum konkret jangka panjang (Objective, Steps, Key Concepts) dengan Gemini AI.'
+          ? 'Sekarang kamu bisa menempa kurikulum konkret jangka panjang dengan Gemini AI.'
           : 'Aplikasi kembali menggunakan mode Local Smart Fallback.',
     });
   };
@@ -190,9 +247,9 @@ export default function App() {
         : null,
     }));
     setBanner({
-      tone: 'indigo',
-      title: 'Tujuan Akhir Diperbarui',
-      message: 'End Goal aktif telah disimpan ke localStorage.',
+      tone: 'amber',
+      title: 'Sumpah Grand Quest Diperbarui',
+      message: 'Tujuan Akhir aktif telah disegel ke dalam jurnal.',
     });
   }, []);
 
@@ -200,8 +257,8 @@ export default function App() {
     setGameState((prev) => applyRoadmapToState(prev, newRoadmap));
     setBanner({
       tone: 'emerald',
-      title: `Smart Roadmap (${newRoadmap.durationDays} Hari) Berhasil Dibuat!`,
-      message: `${newRoadmap.generatorMessage} Misi Hari ke-1 sudah siap di Dashboard.`,
+      title: `Kronik Kampanye (${newRoadmap.durationDays} Hari) Berhasil Ditempa!`,
+      message: `${newRoadmap.generatorMessage} Misi Hari ke-1 sudah siap di Jurnal.`,
     });
   }, []);
 
@@ -219,9 +276,9 @@ export default function App() {
       };
     });
     setBanner({
-      tone: 'indigo',
-      title: 'Anak Tangga (Milestones) Diperbarui',
-      message: 'Perubahan daftar dan rentang hari milestone telah disimpan ke localStorage.',
+      tone: 'amber',
+      title: 'Babak Kampanye (Milestones) Diperbarui',
+      message: 'Perubahan daftar dan rentang hari babak telah disimpan.',
     });
   }, []);
 
@@ -232,11 +289,21 @@ export default function App() {
       if (event?.type === 'QUEST_COMPLETED') {
         const parts = [`+${event.xpGained} XP dari "${event.questTitle}".`];
         if (event.strikeIncremented) {
-          parts.push(`Daily Strike bertambah menjadi ${event.newStrike} hari!`);
+          parts.push(`Api Streak menyala menjadi ${event.newStrike} hari!`);
         }
         if (event.leveledUp) {
-          parts.push(`Selamat! Kamu naik ke Level ${event.newLevel}!`);
+          const newRank = getAdventurerRank(event.newLevel);
+          parts.push(
+            `Naik ke Level ${event.newLevel} (${newRank.title})!`
+          );
         }
+
+        triggerFloatingXp(
+          event.xpGained,
+          event.questTitle,
+          event.leveledUp,
+          event.newLevel
+        );
 
         setBanner({
           tone: event.leveledUp
@@ -245,17 +312,17 @@ export default function App() {
             ? 'amber'
             : 'emerald',
           title: event.leveledUp
-            ? `LEVEL UP! Sekarang Level ${event.newLevel}`
+            ? `LEVEL UP! Level ${event.newLevel} • ${getAdventurerRank(event.newLevel).title}`
             : event.strikeIncremented
-            ? `Daily Strike +1 (${event.newStrike} Hari Beruntun!)`
-            : 'Misi Selesai!',
+            ? `Lentera Streak +1 (${event.newStrike} Hari Beruntun!)`
+            : 'Misi Selesai Disegel!',
           message: parts.join(' '),
         });
       } else if (event?.type === 'QUEST_UNCHECKED') {
         setBanner({
           tone: 'slate',
-          title: 'Status Misi Dibatalkan',
-          message: `-${event.xpLost} XP dikurangi karena centang "${event.questTitle}" dibatalkan.`,
+          title: 'Segel Misi Dibuka Kembali',
+          message: `-${event.xpLost} XP dikurangi karena "${event.questTitle}" dibatalkan.`,
         });
       }
 
@@ -300,9 +367,9 @@ export default function App() {
       }));
 
       setBanner({
-        tone: 'indigo',
-        title: 'Misi Harian Ditambahkan',
-        message: `"${title}" (${newQuest.estimatedMinutes} menit • +${xp} XP) lengkap dengan Objective & Steps berhasil ditambahkan.`,
+        tone: 'amber',
+        title: 'Kontrak Misi Ditambahkan',
+        message: `"${title}" (${newQuest.estimatedMinutes} menit • +${xp} XP) telah ditulis ke jurnal.`,
       });
     },
     []
@@ -322,14 +389,21 @@ export default function App() {
 
       if (event?.type === 'HABIT_COMPLETED') {
         const parts = [
-          `+${event.xpGained} XP dari kebiasaan "${event.habitTitle}" (Streak Kebiasaan: ${event.habitStreak} hari).`,
+          `+${event.xpGained} XP dari ritual "${event.habitTitle}" (Streak: ${event.habitStreak} hari).`,
         ];
         if (event.strikeIncremented) {
-          parts.push(`Daily Strike bertambah menjadi ${event.newStrike} hari!`);
+          parts.push(`Api Streak bertambah menjadi ${event.newStrike} hari!`);
         }
         if (event.leveledUp) {
           parts.push(`Selamat! Kamu naik ke Level ${event.newLevel}!`);
         }
+
+        triggerFloatingXp(
+          event.xpGained,
+          event.habitTitle,
+          event.leveledUp,
+          event.newLevel
+        );
 
         setBanner({
           tone: event.leveledUp
@@ -338,8 +412,8 @@ export default function App() {
             ? 'amber'
             : 'emerald',
           title: event.leveledUp
-            ? `LEVEL UP! Sekarang Level ${event.newLevel}`
-            : `Kebiasaan Baik Selesai! (+${event.xpGained} XP)`,
+            ? `LEVEL UP! Level ${event.newLevel} • ${getAdventurerRank(event.newLevel).title}`
+            : `Ritual Kebiasaan Selesai! (+${event.xpGained} XP)`,
           message: parts.join(' '),
         });
       }
@@ -370,7 +444,7 @@ export default function App() {
 
     setBanner({
       tone: 'emerald',
-      title: 'Kebiasaan Baik Baru Ditambahkan',
+      title: 'Ritual Kebiasaan Baru Ditambahkan',
       message: `"${title}" (+${newHabit.xp} XP/hari) siap dibangun secara konsisten.`,
     });
   }, []);
@@ -383,8 +457,8 @@ export default function App() {
     }));
     setBanner({
       tone: 'emerald',
-      title: `${newHabits.length} Kebiasaan Baik dari Gemini AI Ditambahkan!`,
-      message: 'Rekomendasi kebiasaan terukur yang disesuaikan dengan Tujuan Akhirmu telah masuk ke daftar.',
+      title: `${newHabits.length} Ritual Kebiasaan dari AI Ditambahkan!`,
+      message: 'Rekomendasi ritual harian telah masuk ke jurnalmu.',
     });
   }, []);
 
@@ -406,29 +480,29 @@ export default function App() {
       } = advanceToNextDay(prev, daysToAdvance);
 
       const roadmapDayLabel = nextState.roadmap
-        ? ` (Roadmap Hari ke-${nextState.roadmap.currentDay} / ${nextState.roadmap.durationDays})`
+        ? ` (Hari ke-${nextState.roadmap.currentDay} / ${nextState.roadmap.durationDays})`
         : '';
 
       if (streakReset) {
         setBanner({
           tone: 'rose',
-          title: 'Daily Strike Reset ke 0!',
-          message: `Melewati lebih dari 1 hari aktif tanpa menyelesaikan misi/kebiasaan (streak sebelumnya: ${previousStreak} hari).`,
+          title: 'Api Streak Padam (Reset ke 0)',
+          message: `Melewati lebih dari 1 hari aktif tanpa menyelesaikan misi/ritual (streak sebelumnya: ${previousStreak} hari).`,
         });
       } else if (protectedByRestDay) {
         setBanner({
           tone: 'emerald',
-          title: `Lanjut dari Rest Day ke ${formatDisplayDate(nextState.currentDate)}${roadmapDayLabel}`,
-          message: `Daily Strike kamu (${nextState.dailyStrike} hari) tetap aman tanpa penalti karena hari sebelumnya adalah Rest / Recovery Day!`,
+          title: `Beranjak dari Sanctuary Rest Day ke ${formatDisplayDate(nextState.currentDate)}${roadmapDayLabel}`,
+          message: `Api Streak kamu (${nextState.dailyStrike} hari) tetap menyala aman!`,
         });
       } else {
         setBanner({
-          tone: 'indigo',
-          title: `Berpindah ke ${formatDisplayDate(nextState.currentDate)}${roadmapDayLabel}`,
+          tone: 'amber',
+          title: `Fajar Baru: ${formatDisplayDate(nextState.currentDate)}${roadmapDayLabel}`,
           message:
             nextState.dailyStrike > 0
-              ? `Misi & kebiasaan hari ini telah dimuat dari localStorage (0 Token). Selesaikan minimal 1 aktivitas untuk melanjutkan streak ${nextState.dailyStrike} harimu!`
-              : 'Hari baru dimulai. Selesaikan misi atau kebiasaan pertamamu hari ini untuk +1 Daily Strike!',
+              ? `Lembar misi hari ini telah dibuka (0 Token). Selesaikan minimal 1 aktivitas untuk menjaga streak ${nextState.dailyStrike} harimu!`
+              : 'Lembar hari baru dibuka. Selesaikan misi pertamamu untuk menyalakan Api Streak!',
         });
       }
 
@@ -442,8 +516,8 @@ export default function App() {
     setShowConfirmResetModal(false);
     setBanner({
       tone: 'slate',
-      title: 'Data Berhasil Di-reset',
-      message: 'Seluruh progres di localStorage telah dikembalikan ke kondisi awal.',
+      title: 'Jurnal Berhasil Di-reset',
+      message: 'Seluruh progres di localStorage telah dikembalikan ke lembar awal.',
     });
   }, []);
 
@@ -455,20 +529,53 @@ export default function App() {
         )
       : null;
 
+  const completedQuestsCount = (gameState.quests || []).filter(
+    (q) => q.completed
+  ).length;
+  const totalQuestsCount = (gameState.quests || []).length;
+  const completedHabitsCount = (gameState.habits || []).filter(
+    (h) => h.completedToday
+  ).length;
+  const totalHabitsCount = (gameState.habits || []).length;
+
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
-      {/* Top Navbar */}
-      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
+    <div className="min-h-screen flex flex-col">
+      {/* Floating +XP Shimmer Toast */}
+      {floatingXp && (
+        <div
+          key={floatingXp.id}
+          className="animate-float-xp pointer-events-none fixed bottom-20 right-5 z-50 flex items-center gap-2.5 rounded-2xl border border-amber-300/70 bg-gradient-to-r from-amber-600 via-amber-500 to-yellow-500 px-4 py-2.5 text-slate-950 shadow-[0_0_30px_rgba(245,158,11,0.65)] sm:bottom-8 sm:right-8"
+        >
+          <IconCrownRank className="h-5 w-5 shrink-0 text-slate-950" />
+          <div>
+            <p className="font-rpg-serif text-xs font-extrabold uppercase tracking-wider">
+              {floatingXp.leveledUp
+                ? `LEVEL UP! LV.${floatingXp.newLevel} • +${floatingXp.xpAmount} XP`
+                : `+${floatingXp.xpAmount} SOUL XP`}
+            </p>
+            <p className="max-w-[220px] truncate text-[11px] font-bold opacity-85">
+              {floatingXp.label}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Top Adventurer Guild Navbar */}
+      <header
+        style={{ backgroundColor: 'var(--bg-nav)' }}
+        className="sticky top-0 z-30 border-b border-[var(--border-ornate)] backdrop-blur-md"
+      >
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3.5 py-3 sm:px-6 lg:px-8">
+          {/* Brand Crest & Title */}
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-white shadow-sm sm:h-10 sm:w-10">
-              <Gamepad2 className="h-5 w-5" />
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-amber-400/50 bg-gradient-to-br from-amber-500/25 to-amber-900/40 text-amber-400 shadow-inner">
+              <IconScrollBook className="h-5 w-5" />
             </div>
             <div>
-              <h1 className="text-sm font-extrabold tracking-tight text-slate-900 sm:text-lg">
+              <h1 className="font-rpg-serif text-sm font-bold tracking-wider text-[var(--text-primary)] sm:text-base">
                 Game of Life
               </h1>
-              <p className="text-[10px] text-slate-500 sm:text-[11px]">
+              <p className="text-[10px] font-medium text-[var(--text-muted)] sm:text-[11px]">
                 {formatDisplayDate(gameState.currentDate)}
               </p>
             </div>
@@ -477,34 +584,34 @@ export default function App() {
           {/* Center Navigation Tabs (Xiaomi Pad 8 & Laptop) */}
           <nav
             aria-label="Tablet and Desktop Navigation"
-            className="hidden items-center gap-1 rounded-xl bg-slate-100 p-1 md:flex"
+            className="rpg-surface-inset hidden items-center gap-1 rounded-xl p-1 md:flex"
           >
             <button
               type="button"
               onClick={() => setActiveTab('dashboard')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
                 activeTab === 'dashboard'
-                  ? 'bg-white text-indigo-700 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'rpg-btn-gold'
+                  : 'text-[var(--text-secondary)] hover:text-amber-400'
               }`}
             >
-              <LayoutDashboard className="h-3.5 w-3.5" />
-              <span>Dashboard</span>
+              <IconScrollBook className="h-3.5 w-3.5" />
+              <span>Jurnal Petualang</span>
             </button>
 
             <button
               type="button"
               onClick={() => setActiveTab('roadmap')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
                 activeTab === 'roadmap'
-                  ? 'bg-white text-indigo-700 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'rpg-btn-gold'
+                  : 'text-[var(--text-secondary)] hover:text-amber-400'
               }`}
             >
-              <Map className="h-3.5 w-3.5" />
-              <span>Smart Roadmap &amp; Planner</span>
+              <IconCompassMap className="h-3.5 w-3.5" />
+              <span>Kronik Peta (Roadmap)</span>
               {activeRoadmap && (
-                <span className="rounded-full bg-indigo-100 px-1.5 py-0.2 text-[10px] font-extrabold text-indigo-700">
+                <span className="rounded-full border border-amber-300/40 bg-black/30 px-1.5 py-0.2 text-[10px] font-extrabold text-amber-200">
                   H-{activeRoadmap.currentDay}/{activeRoadmap.durationDays}
                 </span>
               )}
@@ -513,14 +620,14 @@ export default function App() {
             <button
               type="button"
               onClick={() => setActiveTab('habits')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
                 activeTab === 'habits'
-                  ? 'bg-white text-emerald-700 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'rpg-btn-gold'
+                  : 'text-[var(--text-secondary)] hover:text-amber-400'
               }`}
             >
-              <HeartHandshake className="h-3.5 w-3.5" />
-              <span>Kebiasaan</span>
+              <IconPotionChalice className="h-3.5 w-3.5" />
+              <span>Ritual Kebiasaan</span>
             </button>
           </nav>
 
@@ -530,7 +637,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleInstallPwa}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-2.5 py-1.5 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/50 bg-emerald-500/20 px-2.5 py-1.5 text-xs font-bold text-emerald-300 transition hover:bg-emerald-500/30"
                 title="Install aplikasi di Poco X6 Pro / Xiaomi Pad 8"
               >
                 <Download className="h-3.5 w-3.5" />
@@ -538,14 +645,38 @@ export default function App() {
               </button>
             )}
 
+            {/* Theme Mode Toggle: Tavern Dark <-> Parchment Light */}
+            <button
+              type="button"
+              onClick={toggleThemeMode}
+              className="rpg-surface-inset inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold text-amber-400 transition hover:border-amber-500/50"
+              title={
+                themeMode === 'tavern-dark'
+                  ? 'Ganti ke Mode Terang Kertas Perkamen (Parchment Light)'
+                  : 'Ganti ke Mode Gelap Kedai Lentera (Tavern Dark)'
+              }
+            >
+              {themeMode === 'tavern-dark' ? (
+                <>
+                  <IconSunParchment className="h-3.5 w-3.5" />
+                  <span className="hidden lg:inline">Parchment</span>
+                </>
+              ) : (
+                <>
+                  <IconMoonTavern className="h-3.5 w-3.5" />
+                  <span className="hidden lg:inline">Tavern</span>
+                </>
+              )}
+            </button>
+
             {activeTab === 'dashboard' && (
               <button
                 type="button"
                 onClick={() => setTabletSplitView((prev) => !prev)}
-                className="hidden items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 lg:inline-flex"
+                className="rpg-surface-inset hidden items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-[var(--text-secondary)] transition hover:border-amber-500/50 lg:inline-flex"
                 title="Ubah tampilan 2 Kolom (Xiaomi Pad 8 Landscape) atau 1 Kolom"
               >
-                <Columns className="h-3.5 w-3.5 text-indigo-600" />
+                <Columns className="h-3.5 w-3.5 text-amber-400" />
                 <span>{tabletSplitView ? '2 Kolom' : '1 Kolom'}</span>
               </button>
             )}
@@ -553,10 +684,10 @@ export default function App() {
             <button
               type="button"
               onClick={() => setShowSyncModal(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50/70 px-2.5 py-1.5 text-xs font-bold text-indigo-700 transition hover:bg-indigo-100"
-              title="Export/Import JSON & Cloud Sync Progress"
+              className="rpg-surface-inset inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold text-[var(--text-primary)] transition hover:border-amber-500/50 hover:text-amber-400"
+              title="Sanctuary Sync — Export/Import JSON & Cloud Sync Supabase"
             >
-              <Smartphone className="h-3.5 w-3.5 text-indigo-600" />
+              <IconSanctuarySync className="h-3.5 w-3.5 text-amber-400" />
               <span className="hidden sm:inline">Sync Progress</span>
             </button>
 
@@ -565,8 +696,8 @@ export default function App() {
               onClick={() => setShowApiKeyModal(true)}
               className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition ${
                 apiKeyInfo.source !== 'none'
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                  : 'border-slate-200 bg-white text-slate-700 hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700'
+                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                  : 'border-[var(--border-ornate)] bg-[var(--bg-inset)] text-[var(--text-secondary)] hover:border-amber-500/50'
               }`}
               title="Atur Gemini API Key"
             >
@@ -575,12 +706,6 @@ export default function App() {
                 {apiKeyInfo.source !== 'none' ? 'AI Aktif' : 'AI Key'}
               </span>
             </button>
-
-            <div className="flex items-center gap-1 rounded-xl bg-indigo-600 px-2.5 py-1.5 text-xs font-bold text-white shadow-sm sm:gap-1.5 sm:px-3">
-              <span>Lv.{xpStats.level}</span>
-              <span className="text-indigo-200">•</span>
-              <span>{xpStats.totalXp}XP</span>
-            </div>
           </div>
         </div>
       </header>
@@ -596,18 +721,18 @@ export default function App() {
 
       {/* Pop-up Modal: Gemini API Key Configuration */}
       {showApiKeyModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs">
+          <div className="rpg-surface w-full max-w-md rounded-2xl p-6">
+            <div className="flex items-center justify-between border-b border-[var(--border-ornate)] pb-3">
               <div className="flex items-center gap-2.5">
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-amber-500/40 bg-amber-500/15 text-amber-400">
                   <Key className="h-4 w-4" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900">
-                    Pengaturan Gemini API Key
+                  <h3 className="font-rpg-serif text-sm font-bold text-[var(--text-primary)]">
+                    Kunci Arkana Gemini AI
                   </h3>
-                  <p className="text-[11px] text-slate-500">
+                  <p className="text-[11px] text-[var(--text-muted)]">
                     Disimpan aman hanya di localStorage perangkat ini
                   </p>
                 </div>
@@ -615,7 +740,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setShowApiKeyModal(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                className="rounded-lg p-1 text-[var(--text-muted)] hover:text-amber-400"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -623,7 +748,7 @@ export default function App() {
 
             <form onSubmit={handleSaveApiKeyModal} className="mt-4 space-y-4">
               <div>
-                <label className="block text-xs font-bold text-slate-700">
+                <label className="block text-xs font-bold text-[var(--text-secondary)]">
                   Masukkan Gemini API Key (Google AI Studio)
                 </label>
                 <input
@@ -631,11 +756,11 @@ export default function App() {
                   value={apiKeyInput}
                   onChange={(e) => setApiKeyInput(e.target.value)}
                   placeholder="AIzaSy..."
-                  className="mt-1.5 w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm font-medium text-slate-900 outline-none focus:border-indigo-500 focus:bg-white"
+                  className="mt-1.5 w-full rounded-xl border border-[var(--border-ornate)] bg-[var(--bg-inset)] px-3.5 py-2.5 text-sm font-medium text-[var(--text-primary)] outline-none focus:border-amber-500"
                   autoFocus
                 />
-                <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">
-                  Digunakan saat menekan tombol Generate untuk menyusun Objective, 2–4 Steps, dan Key Concepts secara spesifik.
+                <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-muted)]">
+                  Digunakan saat menekan tombol Tempa Jadwal untuk menyusun Objective, 2–4 Steps, dan Key Concepts secara otomatis.
                 </p>
               </div>
 
@@ -649,7 +774,7 @@ export default function App() {
                       setApiKeyInfo(getConfiguredApiKey());
                       setShowApiKeyModal(false);
                     }}
-                    className="mr-auto text-xs font-semibold text-rose-600 hover:underline"
+                    className="mr-auto text-xs font-semibold text-rose-400 hover:underline"
                   >
                     Hapus Key
                   </button>
@@ -657,15 +782,15 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setShowApiKeyModal(false)}
-                  className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                  className="rounded-xl border border-[var(--border-ornate)] px-3.5 py-2 text-xs font-semibold text-[var(--text-secondary)]"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-indigo-700"
+                  className="rpg-btn-gold rounded-xl px-4 py-2 text-xs font-bold"
                 >
-                  Simpan API Key
+                  Simpan Kunci AI
                 </button>
               </div>
             </form>
@@ -674,108 +799,97 @@ export default function App() {
       )}
 
       {/* Main Content */}
-      <main className="mx-auto w-full max-w-6xl flex-1 space-y-5 px-3.5 pt-5 pb-24 sm:space-y-6 sm:px-6 sm:py-7 md:pb-10 lg:px-8">
+      <main className="mx-auto w-full max-w-6xl flex-1 space-y-5 px-3.5 pt-5 pb-24 sm:space-y-6 sm:px-6 sm:py-6 md:pb-10 lg:px-8">
+        {/* Feedback Banner */}
         {banner && (
           <div
             role="status"
-            className={`flex items-start justify-between gap-3 rounded-2xl border p-4 shadow-sm transition-all ${
-              banner.tone === 'violet'
-                ? 'border-violet-200 bg-violet-50 text-violet-950'
-                : banner.tone === 'amber'
-                ? 'border-amber-200 bg-amber-50 text-amber-950'
+            className={`rpg-surface flex items-start justify-between gap-3 rounded-2xl p-4 transition-all ${
+              banner.tone === 'rose'
+                ? 'border-rose-500/50'
                 : banner.tone === 'emerald'
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
-                : banner.tone === 'rose'
-                ? 'border-rose-200 bg-rose-50 text-rose-950'
-                : 'border-indigo-200 bg-indigo-50/80 text-indigo-950'
+                ? 'border-emerald-500/50'
+                : 'border-amber-500/60'
             }`}
           >
             <div className="flex items-start gap-3">
               {banner.tone === 'rose' ? (
-                <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
-              ) : banner.tone === 'amber' ? (
-                <Flame className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
-              ) : banner.tone === 'violet' ? (
-                <Sparkles className="mt-0.5 h-5 w-5 shrink-0 text-violet-600" />
+                <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" />
+              ) : banner.tone === 'amber' || banner.tone === 'violet' ? (
+                <IconLanternFlame className="mt-0.5 h-5 w-5 shrink-0 text-amber-400" />
               ) : (
-                <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
+                <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
               )}
               <div>
-                <p className="text-xs font-bold sm:text-sm">{banner.title}</p>
-                <p className="mt-0.5 text-xs opacity-90">{banner.message}</p>
+                <p className="font-rpg-serif text-xs font-bold text-[var(--text-primary)] sm:text-sm">
+                  {banner.title}
+                </p>
+                <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                  {banner.message}
+                </p>
               </div>
             </div>
             <button
               type="button"
               onClick={() => setBanner(null)}
-              className="rounded-lg px-2 py-1 text-xs font-semibold opacity-70 hover:opacity-100"
+              className="rounded-lg px-2 py-1 text-xs font-semibold text-[var(--text-muted)] hover:text-amber-400"
             >
               Tutup
             </button>
           </div>
         )}
 
-        {/* TAB 1: DASHBOARD */}
+        {/* TAB 1: ADVENTURER JOURNAL DASHBOARD */}
         {activeTab === 'dashboard' && (
           <>
-            <EndGoalCard
-              endGoal={gameState.endGoal}
-              onUpdateEndGoal={handleUpdateEndGoal}
-            />
-
+            {/* Unified Adventurer Hero Banner (Rank, Level, Gold XP Bar, Flame Streak, & Grand Quest) */}
             <PlayerStatsSection
               xpStats={xpStats}
               dailyStrike={gameState.dailyStrike}
               hasStrikeToday={hasStrikeToday}
               lastStrikeDate={gameState.lastStrikeDate}
               currentDate={gameState.currentDate}
+              endGoal={gameState.endGoal}
+              onUpdateEndGoal={handleUpdateEndGoal}
+              roadmap={gameState.roadmap}
+              currentRoadmapDayObj={currentRoadmapDayObj}
+              onOpenRoadmapTab={() => setActiveTab('roadmap')}
+              onAdvanceDay={() => handleAdvanceNextDay(1)}
             />
 
-            <div className="flex flex-col justify-between gap-3 rounded-2xl border border-indigo-100 bg-gradient-to-r from-indigo-50/80 via-white to-sky-50/70 p-4 shadow-xs sm:flex-row sm:items-center sm:px-6">
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white">
-                  <Map className="h-5 w-5" />
-                </div>
-                <div>
-                  {activeRoadmap ? (
-                    <>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs font-extrabold uppercase tracking-wider text-indigo-700">
-                          Roadmap Hari ke-{activeRoadmap.currentDay} dari {activeRoadmap.durationDays}
-                        </span>
-                        <span className="text-xs text-slate-500">
-                          • {formatDisplayDate(gameState.currentDate)}
-                        </span>
-                      </div>
-                      <p className="text-xs font-semibold text-slate-800 sm:text-sm">
-                        {currentRoadmapDayObj?.milestoneTitle || activeRoadmap.endGoalTitle}
-                      </p>
-                    </>
-                  ) : (
-                    <>
-                      <p className="text-xs font-bold text-slate-900 sm:text-sm">
-                        Ingin Menyusun Jadwal Misi 3–5+ Bulan dengan Rincian Objective &amp; Steps?
-                      </p>
-                      <p className="text-xs text-slate-500">
-                        Buka menu Smart Roadmap &amp; Planner untuk memecah Tujuan Akhirmu menjadi langkah harian yang bisa dibuka-tutup.
-                      </p>
-                    </>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('roadmap')}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-indigo-700"
-                >
-                  <Map className="h-3.5 w-3.5" />
-                  {activeRoadmap ? 'Buka Hierarki Roadmap' : 'Buka Smart Roadmap & Planner'}
-                </button>
-              </div>
+            {/* Mobile Quick-Subtab Switcher (Poco X6 Pro Portrait) */}
+            <div className="rpg-surface-inset flex items-center gap-1.5 rounded-xl p-1.5 lg:hidden">
+              <button
+                type="button"
+                onClick={() => setMobileJournalPane('quests')}
+                className={`flex flex-1 items-center justify-center gap-2 rounded-lg py-2 text-xs font-bold transition ${
+                  mobileJournalPane === 'quests'
+                    ? 'rpg-btn-gold'
+                    : 'text-[var(--text-secondary)]'
+                }`}
+              >
+                <IconCrossedSwords className="h-3.5 w-3.5" />
+                <span>
+                  Lembar Misi ({completedQuestsCount}/{totalQuestsCount})
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileJournalPane('rituals')}
+                className={`flex flex-1 items-center justify-center gap-2 rounded-lg py-2 text-xs font-bold transition ${
+                  mobileJournalPane === 'rituals'
+                    ? 'rpg-btn-gold'
+                    : 'text-[var(--text-secondary)]'
+                }`}
+              >
+                <IconPotionChalice className="h-3.5 w-3.5" />
+                <span>
+                  Ritual &amp; Babak ({completedHabitsCount}/{totalHabitsCount})
+                </span>
+              </button>
             </div>
 
+            {/* Clean 2-Column Journal Layout */}
             <div
               className={
                 tabletSplitView
@@ -783,7 +897,11 @@ export default function App() {
                   : 'space-y-6'
               }
             >
-              <div className={tabletSplitView ? 'lg:col-span-7' : ''}>
+              <div
+                className={`${tabletSplitView ? 'lg:col-span-7' : ''} ${
+                  mobileJournalPane === 'quests' ? 'block' : 'hidden lg:block'
+                }`}
+              >
                 <DailyQuestsSection
                   quests={gameState.quests}
                   onToggleQuest={handleToggleQuest}
@@ -797,7 +915,11 @@ export default function App() {
                 />
               </div>
 
-              <div className={tabletSplitView ? 'lg:col-span-5' : ''}>
+              <div
+                className={`${tabletSplitView ? 'lg:col-span-5' : ''} ${
+                  mobileJournalPane === 'rituals' ? 'block' : 'hidden lg:block'
+                }`}
+              >
                 <GoodHabitsSection
                   habits={gameState.habits}
                   endGoalTitle={gameState.endGoal?.title}
@@ -806,13 +928,15 @@ export default function App() {
                   onAddMultipleHabits={handleAddMultipleHabits}
                   onDeleteHabit={handleDeleteHabit}
                   onOpenApiKeyModal={() => setShowApiKeyModal(true)}
+                  roadmap={gameState.roadmap}
+                  onOpenRoadmapTab={() => setActiveTab('roadmap')}
                 />
               </div>
             </div>
           </>
         )}
 
-        {/* TAB 2: SMART ROADMAP & PLANNER VIEW */}
+        {/* TAB 2: CAMPAIGN CHRONICLE (SMART ROADMAP & PLANNER) */}
         {activeTab === 'roadmap' && (
           <SmartRoadmapPlanner
             endGoal={gameState.endGoal}
@@ -827,7 +951,7 @@ export default function App() {
           />
         )}
 
-        {/* TAB 3: KEBIASAAN BAIK VIEW */}
+        {/* TAB 3: DAILY RITUALS (GOOD HABITS) */}
         {activeTab === 'habits' && (
           <GoodHabitsSection
             habits={gameState.habits}
@@ -837,6 +961,8 @@ export default function App() {
             onAddMultipleHabits={handleAddMultipleHabits}
             onDeleteHabit={handleDeleteHabit}
             onOpenApiKeyModal={() => setShowApiKeyModal(true)}
+            roadmap={gameState.roadmap}
+            onOpenRoadmapTab={() => setActiveTab('roadmap')}
           />
         )}
       </main>
@@ -844,19 +970,20 @@ export default function App() {
       {/* POCO X6 PRO MOBILE BOTTOM NAVIGATION BAR */}
       <nav
         aria-label="Mobile Bottom Navigation"
-        className="safe-bottom-nav fixed inset-x-0 bottom-0 z-40 flex items-center justify-around border-t border-slate-200/90 bg-white/95 px-2 pt-1.5 backdrop-blur-md md:hidden"
+        style={{ backgroundColor: 'var(--bg-nav)' }}
+        className="safe-bottom-nav fixed inset-x-0 bottom-0 z-40 flex items-center justify-around border-t border-[var(--border-ornate)] px-2 pt-1.5 backdrop-blur-md md:hidden"
       >
         <button
           type="button"
           onClick={() => setActiveTab('dashboard')}
           className={`flex flex-1 flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-bold transition ${
             activeTab === 'dashboard'
-              ? 'text-indigo-600'
-              : 'text-slate-500 hover:text-slate-800'
+              ? 'text-amber-400'
+              : 'text-[var(--text-muted)]'
           }`}
         >
-          <LayoutDashboard className="h-5 w-5" />
-          <span>Dashboard</span>
+          <IconScrollBook className="h-5 w-5" />
+          <span>Jurnal</span>
         </button>
 
         <button
@@ -864,14 +991,14 @@ export default function App() {
           onClick={() => setActiveTab('roadmap')}
           className={`relative flex flex-1 flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-bold transition ${
             activeTab === 'roadmap'
-              ? 'text-indigo-600'
-              : 'text-slate-500 hover:text-slate-800'
+              ? 'text-amber-400'
+              : 'text-[var(--text-muted)]'
           }`}
         >
-          <Map className="h-5 w-5" />
-          <span>Roadmap</span>
+          <IconCompassMap className="h-5 w-5" />
+          <span>Kronik Peta</span>
           {activeRoadmap && (
-            <span className="absolute top-1 right-4 rounded-full bg-indigo-600 px-1.5 text-[9px] font-extrabold text-white">
+            <span className="absolute top-1 right-4 rounded-full bg-amber-500 px-1.5 text-[9px] font-extrabold text-slate-950">
               H{activeRoadmap.currentDay}
             </span>
           )}
@@ -882,42 +1009,42 @@ export default function App() {
           onClick={() => setActiveTab('habits')}
           className={`flex flex-1 flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-bold transition ${
             activeTab === 'habits'
-              ? 'text-emerald-600'
-              : 'text-slate-500 hover:text-slate-800'
+              ? 'text-amber-400'
+              : 'text-[var(--text-muted)]'
           }`}
         >
-          <HeartHandshake className="h-5 w-5" />
-          <span>Kebiasaan</span>
+          <IconPotionChalice className="h-5 w-5" />
+          <span>Ritual</span>
         </button>
 
         <button
           type="button"
           onClick={() => setShowSyncModal(true)}
-          className="flex flex-1 flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-bold text-slate-500 transition hover:text-indigo-600"
+          className="flex flex-1 flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-bold text-[var(--text-muted)] transition hover:text-amber-400"
         >
-          <Smartphone className="h-5 w-5" />
-          <span>Sync Progress</span>
+          <IconSanctuarySync className="h-5 w-5" />
+          <span>Sync</span>
         </button>
       </nav>
 
-      <footer className="hidden border-t border-slate-200/70 bg-white py-4 md:block">
-        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-2 px-4 text-xs text-slate-400 sm:flex-row sm:px-6 lg:px-8">
+      <footer className="hidden border-t border-[var(--border-ornate)] py-4 md:block">
+        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-2 px-4 text-xs text-[var(--text-muted)] sm:flex-row sm:px-6 lg:px-8">
           <span>
-            Game of Life • Cross-Device Sync &amp; Backup (Laptop, Xiaomi Pad 8 &amp; Poco X6 Pro)
+            Game of Life • Adventurer&apos;s Quest Book ({rank.title} • Lv.{xpStats.level})
           </span>
           {!showConfirmResetModal ? (
             <button
               type="button"
               onClick={() => setShowConfirmResetModal(true)}
-              className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-rose-600"
+              className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)] hover:text-rose-400"
             >
               <RotateCcw className="h-3 w-3" />
-              Reset Data
+              Reset Jurnal
             </button>
           ) : (
             <div className="flex items-center gap-2">
-              <span className="text-[11px] font-semibold text-rose-600">
-                Yakin reset seluruh data?
+              <span className="text-[11px] font-semibold text-rose-400">
+                Yakin reset seluruh data jurnal?
               </span>
               <button
                 type="button"
@@ -929,7 +1056,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setShowConfirmResetModal(false)}
-                className="rounded border border-slate-200 px-2 py-0.5 text-[11px] text-slate-600"
+                className="rounded border border-[var(--border-ornate)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]"
               >
                 Batal
               </button>
