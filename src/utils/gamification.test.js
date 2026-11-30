@@ -11,6 +11,11 @@ import {
   getInitialState,
 } from './gamification.js';
 import { generateLocalFallbackRoadmap } from './roadmapGenerator.js';
+import {
+  createExportBundle,
+  validateAndParseProgressJson,
+  compareSyncTimestamps,
+} from './syncManager.js';
 
 test('calculateLevel and calculateXpStats level up every 100 XP', () => {
   assert.equal(calculateLevel(0), 1);
@@ -25,10 +30,11 @@ test('calculateLevel and calculateXpStats level up every 100 XP', () => {
   assert.equal(stats.progressPercentage, 45);
 });
 
-test('completing first quest or habit today increments Daily Strike by +1 and adds XP', () => {
+test('completing first quest or habit today increments Daily Strike by +1, adds XP, and updates updatedAt', () => {
   const initial = {
     ...getInitialState(),
     currentDate: '2026-11-30',
+    updatedAt: '2026-11-30T01:00:00.000Z',
     totalXp: 85,
     dailyStrike: 0,
     lastStrikeDate: null,
@@ -40,6 +46,7 @@ test('completing first quest or habit today increments Daily Strike by +1 and ad
   assert.equal(state1.dailyStrike, 1);
   assert.equal(event1.leveledUp, true);
   assert.equal(event1.strikeIncremented, true);
+  assert.notEqual(state1.updatedAt, '2026-11-30T01:00:00.000Z');
 
   const { nextState: state2, event: event2 } = toggleQuestCompletion(state1, 'quest-1');
   assert.equal(state2.totalXp, 160);
@@ -64,7 +71,6 @@ test('generator outputs rich quest structure (objective, 2-4 steps, keyConcepts)
   assert.ok(Array.isArray(firstQuest.keyConcepts) && firstQuest.keyConcepts.length >= 1);
   assert.equal(firstQuest.steps[0].completed, false);
 
-  // Apply roadmap to state and toggle step 1 of quest 1
   let state = applyRoadmapToState(getInitialState(), roadmap);
   const targetQuestId = state.quests[0].id;
   const targetStepId = state.quests[0].steps[0].id;
@@ -73,8 +79,39 @@ test('generator outputs rich quest structure (objective, 2-4 steps, keyConcepts)
   assert.equal(state.quests[0].steps[0].completed, true);
   assert.equal(state.roadmap.days[0].quests[0].steps[0].completed, true);
 
-  // Advancing to next day loads Day 2 quests with fresh uncompleted steps (0 API calls)
   const { nextState: day2State } = advanceToNextDay(state, 1);
   assert.equal(day2State.roadmap.currentDay, 2);
   assert.equal(day2State.quests[0].steps[0].completed, false);
+});
+
+test('syncManager validates export/import JSON format and compares updatedAt timestamps accurately', () => {
+  const state = {
+    ...getInitialState(),
+    totalXp: 230,
+    dailyStrike: 5,
+    updatedAt: '2026-11-30T10:00:00.000Z',
+  };
+
+  const bundle = createExportBundle(state);
+  const jsonStr = JSON.stringify(bundle);
+
+  const validResult = validateAndParseProgressJson(jsonStr);
+  assert.equal(validResult.valid, true);
+  assert.equal(validResult.summary.level, 3);
+  assert.equal(validResult.summary.totalXp, 230);
+  assert.equal(validResult.summary.dailyStrike, 5);
+
+  const invalidSyntax = validateAndParseProgressJson('{not-valid-json');
+  assert.equal(invalidSyntax.valid, false);
+  assert.ok(invalidSyntax.error.includes('Syntax Error'));
+
+  const invalidSchema = validateAndParseProgressJson(JSON.stringify({ foo: 'bar' }));
+  assert.equal(invalidSchema.valid, false);
+
+  // Compare timestamps: newer incoming vs older local
+  const olderLocal = { updatedAt: '2026-11-30T08:00:00.000Z' };
+  const newerRemote = { updatedAt: '2026-11-30T12:00:00.000Z' };
+  assert.equal(compareSyncTimestamps(olderLocal, newerRemote).decision, 'incoming_newer');
+  assert.equal(compareSyncTimestamps(newerRemote, olderLocal).decision, 'local_newer');
+  assert.equal(compareSyncTimestamps(newerRemote, newerRemote).decision, 'equal');
 });

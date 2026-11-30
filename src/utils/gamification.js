@@ -1,5 +1,6 @@
 /**
  * Gamification, Sub-Task Steps Checklist, Good Habits Tracker, Roadmap Sync & Persistence Utilities
+ * Includes automatic `updatedAt` ISO timestamp tracking for Cross-Device Sync conflict prevention.
  */
 
 import {
@@ -250,14 +251,7 @@ function syncQuestsToRoadmap(roadmap, quests) {
 }
 
 /**
- * Toggles an individual sub-task step (`step.completed`) inside a quest and persists to localStorage state (0 tokens).
- * Supports toggling steps inside active Dashboard quests (`state.quests`) as well as any day inside `state.roadmap.days`.
- *
- * @param {object} state Current application state
- * @param {string} questId Target quest ID
- * @param {string} stepId Target sub-task step ID
- * @param {number|null} [dayNumber=null] Optional specific roadmap dayNumber
- * @returns {object} Updated application state
+ * Toggles an individual sub-task step (`step.completed`) inside a quest and updates `updatedAt`.
  */
 export function toggleQuestStep(state, questId, stepId, dayNumber = null) {
   const toggleStepInQuestList = (questList = []) =>
@@ -298,6 +292,7 @@ export function toggleQuestStep(state, questId, stepId, dayNumber = null) {
 
   return {
     ...state,
+    updatedAt: new Date().toISOString(),
     quests: updatedQuests,
     roadmap: updatedRoadmap,
   };
@@ -315,6 +310,7 @@ export function toggleQuestCompletion(state, questId) {
   const isCompleting = !targetQuest.completed;
   const currentDate = state.currentDate;
   const prevXpStats = calculateXpStats(state.totalXp);
+  const nowIso = new Date().toISOString();
 
   const updatedQuests = state.quests.map((q) => {
     if (q.id !== questId) return q;
@@ -359,6 +355,7 @@ export function toggleQuestCompletion(state, questId) {
 
     const nextState = {
       ...state,
+      updatedAt: nowIso,
       totalXp: newTotalXp,
       dailyStrike: nextDailyStrike,
       lastStrikeDate: nextLastStrikeDate,
@@ -402,6 +399,7 @@ export function toggleQuestCompletion(state, questId) {
 
     const nextState = {
       ...state,
+      updatedAt: nowIso,
       totalXp: newTotalXp,
       dailyStrike: nextDailyStrike,
       lastStrikeDate: nextLastStrikeDate,
@@ -433,6 +431,7 @@ export function toggleHabitCompletion(state, habitId) {
   const isCompleting = !targetHabit.completedToday;
   const currentDate = state.currentDate;
   const prevXpStats = calculateXpStats(state.totalXp);
+  const nowIso = new Date().toISOString();
 
   if (isCompleting) {
     const newTotalXp = state.totalXp + Number(targetHabit.xp || 0);
@@ -490,6 +489,7 @@ export function toggleHabitCompletion(state, habitId) {
     return {
       nextState: {
         ...state,
+        updatedAt: nowIso,
         totalXp: newTotalXp,
         dailyStrike: nextDailyStrike,
         lastStrikeDate: nextLastStrikeDate,
@@ -543,6 +543,7 @@ export function toggleHabitCompletion(state, habitId) {
     return {
       nextState: {
         ...state,
+        updatedAt: nowIso,
         totalXp: newTotalXp,
         dailyStrike: nextDailyStrike,
         lastStrikeDate: nextLastStrikeDate,
@@ -559,8 +560,6 @@ export function toggleHabitCompletion(state, habitId) {
 
 /**
  * Advances the application state to the next calendar day (or by N days).
- * Resets daily quests & daily habit check-ins, advances roadmap.currentDay (0 API calls),
- * and protects streak on Rest Days.
  */
 export function advanceToNextDay(state, daysToAdvance = 1) {
   const nextDate = addDaysISO(state.currentDate, daysToAdvance);
@@ -638,6 +637,7 @@ export function advanceToNextDay(state, daysToAdvance = 1) {
 
   const nextState = {
     ...state,
+    updatedAt: new Date().toISOString(),
     currentDate: nextDate,
     dailyStrike: streakEval.dailyStrike,
     lastStrikeDate: streakEval.isStreakBroken ? null : state.lastStrikeDate,
@@ -674,6 +674,7 @@ export function applyRoadmapToState(state, roadmap) {
   const day1 = normalizedDays[0];
   return {
     ...state,
+    updatedAt: new Date().toISOString(),
     currentDate: day1.dateISO || state.currentDate,
     endGoal: {
       ...state.endGoal,
@@ -690,10 +691,11 @@ export function applyRoadmapToState(state, roadmap) {
 }
 
 /**
- * Default initial state for first-time visitors (complete with objective, steps, and keyConcepts).
+ * Default initial state for first-time visitors (complete with objective, steps, keyConcepts, and updatedAt).
  */
 export function getInitialState() {
   const today = formatDateISO(new Date());
+  const nowIso = new Date().toISOString();
   return {
     endGoal: {
       title: 'Menjadi Full-Stack Software Engineer & Meluncurkan Produk SaaS Mandiri',
@@ -708,6 +710,7 @@ export function getInitialState() {
     preTodayStrike: 0,
     preTodayStrikeDate: null,
     currentDate: today,
+    updatedAt: nowIso,
     roadmap: null,
     habits: getDefaultHabits(),
     quests: [
@@ -827,6 +830,7 @@ export function loadStateFromStorage() {
       lastStrikeDate: streakEval.isStreakBroken ? null : lastStrikeDate,
       restProtectedDate: streakEval.isStreakBroken ? null : restProtectedDate,
       currentDate,
+      updatedAt: parsed.updatedAt || fallback.updatedAt,
       roadmap: normalizedRoadmap,
       habits:
         Array.isArray(parsed.habits) && parsed.habits.length > 0

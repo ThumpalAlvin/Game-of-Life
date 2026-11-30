@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Gamepad2,
   Sparkles,
@@ -13,8 +13,6 @@ import {
   RotateCcw,
   Smartphone,
   Download,
-  Copy,
-  Upload,
   Columns,
 } from 'lucide-react';
 import EndGoalCard from './components/EndGoalCard';
@@ -22,6 +20,7 @@ import PlayerStatsSection from './components/PlayerStatsSection';
 import SmartRoadmapPlanner from './components/SmartRoadmapPlanner';
 import DailyQuestsSection from './components/DailyQuestsSection';
 import GoodHabitsSection from './components/GoodHabitsSection';
+import SyncBackupModal from './components/SyncBackupModal';
 import {
   loadStateFromStorage,
   saveStateToStorage,
@@ -40,16 +39,21 @@ import {
   getConfiguredApiKey,
   saveLocalApiKey,
 } from './utils/roadmapGenerator';
+import {
+  getCloudSyncConfig,
+  isCloudSyncConfigured,
+  syncProgressWithCloud,
+} from './utils/syncManager';
 
 export default function App() {
   const [gameState, setGameState] = useState(() => loadStateFromStorage());
   const [activeTab, setActiveTab] = useState('dashboard'); // 'dashboard' | 'roadmap' | 'habits'
   const [banner, setBanner] = useState(null);
 
-  // Xiaomi Pad 8 Tablet Landscape Split-View Toggle (2 columns vs 1 column on lg/tablet screens)
+  // Xiaomi Pad 8 Tablet Landscape Split-View Toggle
   const [tabletSplitView, setTabletSplitView] = useState(true);
 
-  // Android PWA Install Prompt (Chrome on Poco X6 Pro & Xiaomi Pad 8)
+  // Android PWA Install Prompt
   const [deferredInstallPrompt, setDeferredInstallPrompt] = useState(null);
 
   // Gemini API Key Pop-up Modal State
@@ -61,15 +65,43 @@ export default function App() {
       : ''
   );
 
-  // Cross-Device Sync Modal (Poco X6 Pro <-> Xiaomi Pad 8 <-> Laptop)
+  // Cross-Device Sync & Backup Modal State
   const [showSyncModal, setShowSyncModal] = useState(false);
-  const [syncImportText, setSyncImportText] = useState('');
   const [showConfirmResetModal, setShowConfirmResetModal] = useState(false);
+  const hasRunOnLoadSync = useRef(false);
 
-  // Sync every state update to localStorage
+  // Sync every state update to localStorage (primary local cache)
   useEffect(() => {
     saveStateToStorage(gameState);
   }, [gameState]);
+
+  // Controlled 1x on-load Cloud Sync (only if user enabled syncOnLoad & configured Cloud credentials; no background polling!)
+  useEffect(() => {
+    if (hasRunOnLoadSync.current) return;
+    hasRunOnLoadSync.current = true;
+
+    const cfg = getCloudSyncConfig();
+    if (!cfg.syncOnLoad || !isCloudSyncConfigured(cfg)) return;
+
+    syncProgressWithCloud({
+      localState: gameState,
+      config: cfg,
+      direction: 'auto',
+    })
+      .then((res) => {
+        if (res.action === 'pulled' && res.syncedState) {
+          setGameState(res.syncedState);
+          setBanner({
+            tone: 'emerald',
+            title: 'Cloud Sync Saat Buka Aplikasi Berhasil',
+            message: res.message,
+          });
+        }
+      })
+      .catch(() => {
+        // Keep localStorage cache seamlessly if offline
+      });
+  }, []);
 
   // Listen for Android Chrome PWA beforeinstallprompt event
   useEffect(() => {
@@ -108,67 +140,18 @@ export default function App() {
     }
   };
 
-  // Cross-Device Sync Handlers (Poco X6 Pro <-> Xiaomi Pad 8)
-  const handleCopySyncCode = async () => {
-    try {
-      const payload = JSON.stringify(gameState);
-      await navigator.clipboard.writeText(payload);
-      setBanner({
-        tone: 'emerald',
-        title: 'Kode Sinkronisasi Disalin!',
-        message: 'Kirim kode ini (misal lewat WhatsApp/Telegram Saved Messages) lalu tempel di Poco X6 Pro atau Xiaomi Pad 8 kamu.',
-      });
-    } catch (err) {
-      setBanner({
-        tone: 'rose',
-        title: 'Gagal Menyalin Otomatis',
-        message: 'Gunakan tombol Download File Backup (.json) di bawah.',
-      });
-    }
-  };
-
-  const handleDownloadBackupFile = () => {
-    const payload = JSON.stringify(gameState, null, 2);
-    const blob = new Blob([payload], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `game-of-life-backup-${gameState.currentDate}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const handleImportSyncData = (rawJsonString) => {
-    try {
-      const parsed = JSON.parse(rawJsonString);
-      if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.quests)) {
-        throw new Error('Format data tidak valid.');
-      }
-      saveStateToStorage(parsed);
-      const reloaded = loadStateFromStorage();
-      setGameState(reloaded);
-      setSyncImportText('');
-      setShowSyncModal(false);
-      setBanner({
-        tone: 'emerald',
-        title: 'Data Berhasil Disinkronkan!',
-        message: `Progres Level ${calculateXpStats(reloaded.totalXp).level} (${reloaded.totalXp} XP) & Roadmap berhasil dimuat di perangkat ini.`,
-      });
-    } catch (err) {
-      setBanner({
-        tone: 'rose',
-        title: 'Gagal Mengimpor Data',
-        message: 'Pastikan kode JSON atau file backup yang dimasukkan benar dan utuh.',
-      });
-    }
-  };
-
-  const handleUploadBackupFile = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const text = await file.text();
-    handleImportSyncData(text);
-  };
+  // Apply validated imported or cloud-synced state
+  const handleApplySyncedState = useCallback((newState, customMessage) => {
+    saveStateToStorage(newState);
+    setGameState(newState);
+    setBanner({
+      tone: 'emerald',
+      title: 'Progress Berhasil Disinkronkan!',
+      message:
+        customMessage ||
+        `Progress Level ${calculateXpStats(newState.totalXp).level} (${newState.totalXp} XP) berhasil dimuat ke localStorage.`,
+    });
+  }, []);
 
   const handleSaveApiKeyModal = (e) => {
     e.preventDefault();
@@ -190,8 +173,10 @@ export default function App() {
   };
 
   const handleUpdateEndGoal = useCallback((updatedGoal) => {
+    const nowIso = new Date().toISOString();
     setGameState((prev) => ({
       ...prev,
+      updatedAt: nowIso,
       endGoal: {
         ...prev.endGoal,
         ...updatedGoal,
@@ -221,10 +206,12 @@ export default function App() {
   }, []);
 
   const handleUpdateRoadmapMilestones = useCallback((updatedMilestones) => {
+    const nowIso = new Date().toISOString();
     setGameState((prev) => {
       if (!prev.roadmap) return prev;
       return {
         ...prev,
+        updatedAt: nowIso,
         roadmap: {
           ...prev.roadmap,
           milestones: updatedMilestones,
@@ -308,6 +295,7 @@ export default function App() {
 
       setGameState((prev) => ({
         ...prev,
+        updatedAt: new Date().toISOString(),
         quests: [...prev.quests, newQuest],
       }));
 
@@ -323,6 +311,7 @@ export default function App() {
   const handleDeleteQuest = useCallback((questId) => {
     setGameState((prev) => ({
       ...prev,
+      updatedAt: new Date().toISOString(),
       quests: prev.quests.filter((q) => q.id !== questId),
     }));
   }, []);
@@ -375,6 +364,7 @@ export default function App() {
 
     setGameState((prev) => ({
       ...prev,
+      updatedAt: new Date().toISOString(),
       habits: [...(prev.habits || []), newHabit],
     }));
 
@@ -388,6 +378,7 @@ export default function App() {
   const handleAddMultipleHabits = useCallback((newHabits) => {
     setGameState((prev) => ({
       ...prev,
+      updatedAt: new Date().toISOString(),
       habits: [...(prev.habits || []), ...newHabits],
     }));
     setBanner({
@@ -400,6 +391,7 @@ export default function App() {
   const handleDeleteHabit = useCallback((habitId) => {
     setGameState((prev) => ({
       ...prev,
+      updatedAt: new Date().toISOString(),
       habits: (prev.habits || []).filter((h) => h.id !== habitId),
     }));
   }, []);
@@ -465,7 +457,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
-      {/* Top Navbar: Optimized for Poco X6 Pro (Compact Header) & Xiaomi Pad 8 (Full Tab Bar) */}
+      {/* Top Navbar */}
       <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3.5 py-3 sm:px-6 lg:px-8">
           <div className="flex items-center gap-2.5">
@@ -482,7 +474,7 @@ export default function App() {
             </div>
           </div>
 
-          {/* Center Navigation Tabs (Visible on Xiaomi Pad 8 Tablet & Laptop, hidden on Poco X6 Pro where Bottom Bar is used) */}
+          {/* Center Navigation Tabs (Xiaomi Pad 8 & Laptop) */}
           <nav
             aria-label="Tablet and Desktop Navigation"
             className="hidden items-center gap-1 rounded-xl bg-slate-100 p-1 md:flex"
@@ -532,7 +524,7 @@ export default function App() {
             </button>
           </nav>
 
-          {/* Right Quick Actions: Install PWA, Sync Poco/Pad, AI Key & Player Level */}
+          {/* Right Quick Actions */}
           <div className="flex items-center gap-1.5 sm:gap-2">
             {deferredInstallPrompt && (
               <button
@@ -546,7 +538,6 @@ export default function App() {
               </button>
             )}
 
-            {/* Xiaomi Pad 8 Split-View Toggle (Visible on large tablet landscape) */}
             {activeTab === 'dashboard' && (
               <button
                 type="button"
@@ -555,18 +546,18 @@ export default function App() {
                 title="Ubah tampilan 2 Kolom (Xiaomi Pad 8 Landscape) atau 1 Kolom"
               >
                 <Columns className="h-3.5 w-3.5 text-indigo-600" />
-                <span>{tabletSplitView ? 'Mode 2 Kolom' : 'Mode 1 Kolom'}</span>
+                <span>{tabletSplitView ? '2 Kolom' : '1 Kolom'}</span>
               </button>
             )}
 
             <button
               type="button"
               onClick={() => setShowSyncModal(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700"
-              title="Sinkronisasi data antara Poco X6 Pro & Xiaomi Pad 8"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50/70 px-2.5 py-1.5 text-xs font-bold text-indigo-700 transition hover:bg-indigo-100"
+              title="Export/Import JSON & Cloud Sync Progress"
             >
               <Smartphone className="h-3.5 w-3.5 text-indigo-600" />
-              <span className="hidden sm:inline">Sync</span>
+              <span className="hidden sm:inline">Sync Progress</span>
             </button>
 
             <button
@@ -594,100 +585,14 @@ export default function App() {
         </div>
       </header>
 
-      {/* Pop-up Modal: Sinkronisasi Data Antar-Perangkat (Poco X6 Pro <-> Xiaomi Pad 8) */}
-      {showSyncModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
-                  <Smartphone className="h-4 w-4" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">
-                    Sinkronisasi &amp; Backup Data (Poco X6 Pro &harr; Xiaomi Pad 8)
-                  </h3>
-                  <p className="text-[11px] text-slate-500">
-                    Pindahkan seluruh progres XP, Streak, Kebiasaan &amp; Roadmap antar perangkat
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowSyncModal(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="mt-4 space-y-4">
-              {/* Export Section */}
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-                <p className="text-xs font-bold text-slate-800">
-                  1. Kirim Data dari Perangkat Ini (Export)
-                </p>
-                <p className="mt-0.5 text-[11px] text-slate-500">
-                  Salin Kode Sync lalu kirim lewat chat (WhatsApp/Telegram) ke perangkat satunya, atau unduh sebagai file `.json`.
-                </p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={handleCopySyncCode}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-indigo-700"
-                  >
-                    <Copy className="h-3.5 w-3.5" />
-                    Salin Kode Sync ke Clipboard
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDownloadBackupFile}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    Download File Backup (.json)
-                  </button>
-                </div>
-              </div>
-
-              {/* Import Section */}
-              <div className="rounded-xl border border-slate-200 bg-white p-4">
-                <p className="text-xs font-bold text-slate-800">
-                  2. Terima Data di Perangkat Ini (Import)
-                </p>
-                <textarea
-                  rows={3}
-                  value={syncImportText}
-                  onChange={(e) => setSyncImportText(e.target.value)}
-                  placeholder="Tempel (Paste) Kode Sync JSON dari perangkat lain di sini..."
-                  className="mt-2 w-full rounded-xl border border-slate-300 bg-slate-50 p-2.5 text-xs text-slate-900 outline-none focus:border-indigo-500 focus:bg-white"
-                />
-                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100">
-                    <Upload className="h-3.5 w-3.5 text-indigo-600" />
-                    <span>Pilih File .json</span>
-                    <input
-                      type="file"
-                      accept=".json,application/json"
-                      onChange={handleUploadBackupFile}
-                      className="sr-only"
-                    />
-                  </label>
-
-                  <button
-                    type="button"
-                    disabled={!syncImportText.trim()}
-                    onClick={() => handleImportSyncData(syncImportText.trim())}
-                    className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
-                  >
-                    Muat &amp; Sinkronkan Data
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Modular Cross-Device Sync & Backup Modal */}
+      <SyncBackupModal
+        isOpen={showSyncModal}
+        onClose={() => setShowSyncModal(false)}
+        gameState={gameState}
+        onApplySyncedState={handleApplySyncedState}
+        onNotify={setBanner}
+      />
 
       {/* Pop-up Modal: Gemini API Key Configuration */}
       {showApiKeyModal && (
@@ -768,7 +673,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Main Content: Responsive container for Poco X6 Pro (pb-24 for bottom bar) & Xiaomi Pad 8 (max-w-6xl) */}
+      {/* Main Content */}
       <main className="mx-auto w-full max-w-6xl flex-1 space-y-5 px-3.5 pt-5 pb-24 sm:space-y-6 sm:px-6 sm:py-7 md:pb-10 lg:px-8">
         {banner && (
           <div
@@ -871,7 +776,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Adaptive Grid: On Xiaomi Pad 8 Landscape (lg+ when tabletSplitView=true), Daily Quests & Good Habits sit side-by-side */}
             <div
               className={
                 tabletSplitView
@@ -937,7 +841,7 @@ export default function App() {
         )}
       </main>
 
-      {/* POCO X6 PRO MOBILE BOTTOM NAVIGATION BAR (Thumb-Friendly One-Handed Navigation) */}
+      {/* POCO X6 PRO MOBILE BOTTOM NAVIGATION BAR */}
       <nav
         aria-label="Mobile Bottom Navigation"
         className="safe-bottom-nav fixed inset-x-0 bottom-0 z-40 flex items-center justify-around border-t border-slate-200/90 bg-white/95 px-2 pt-1.5 backdrop-blur-md md:hidden"
@@ -992,14 +896,14 @@ export default function App() {
           className="flex flex-1 flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-bold text-slate-500 transition hover:text-indigo-600"
         >
           <Smartphone className="h-5 w-5" />
-          <span>Sync Device</span>
+          <span>Sync Progress</span>
         </button>
       </nav>
 
       <footer className="hidden border-t border-slate-200/70 bg-white py-4 md:block">
         <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-2 px-4 text-xs text-slate-400 sm:flex-row sm:px-6 lg:px-8">
           <span>
-            Game of Life • Dioptimalkan untuk Poco X6 Pro, Xiaomi Pad 8 &amp; Desktop
+            Game of Life • Cross-Device Sync &amp; Backup (Laptop, Xiaomi Pad 8 &amp; Poco X6 Pro)
           </span>
           {!showConfirmResetModal ? (
             <button

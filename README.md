@@ -11,11 +11,17 @@ Aplikasi **Personal Gamification, Good Habits Builder & Expandable AI Roadmap Pl
 2. Ketuk tombol hijau **`📥 Install App`** di pojok kanan atas aplikasi (atau ketuk menu **Titik Tiga `⋮` Chrome** &rarr; pilih **"Install aplikasi" / "Tambahkan ke Layar Utama"**).
 3. Ikon aplikasi **Game of Life** akan muncul di layar utama (*Home Screen*) Poco X6 Pro & Xiaomi Pad 8 kamu dan berjalan **Fullscreen tanpa address bar browser** seperti aplikasi Android native!
 
-### Cara 2: Sinkronisasi Data Antara Poco X6 Pro & Xiaomi Pad 8 (`📲 Sync`)
-Karena data disimpan secara privat di `localStorage` masing-masing perangkat:
-1. Ketuk tombol **`📲 Sync`** di Navbar (atau di Bottom Bar pada Poco X6 Pro).
-2. Ketuk **`📋 Salin Kode Sync`** (atau **`💾 Download File .json`**), lalu kirimkan ke perangkat satunya (misalnya lewat *Saved Messages* Telegram / WhatsApp).
-3. Di perangkat tujuan, buka menu **`📲 Sync`**, tempel kodenya, lalu ketuk **`Muat & Sinkronkan Data`**.
+### Cara 2: Cross-Device Sync & Backup (`🔄 Sync Progress`)
+Untuk menyinkronkan progress (`totalXp`, `level`, `dailyStrike`, `currentDay`, `roadmap`, `habits`, dan status misi/sub-langkah) di **Laptop**, **Xiaomi Pad 8**, dan **Poco X6 Pro**:
+
+1. **Export & Import JSON Lokal (Wajib Ada — 0 Token & 0 Cloud)**:
+   - Buka tombol **`🔄 Sync Progress`** di Navbar atau Bottom Bar.
+   - Klik **`Export Progress (.json)`** untuk mengunduh file state lengkap (atau salin JSON ke clipboard).
+   - Di perangkat tujuan, klik **`Import Progress (.json)`** (atau tempel JSON manual). Sistem akan memvalidasi format data (`validateAndParseProgressJson`) dan menampilkan **Konfirmasi Sebelum Menimpa Data** lengkap dengan perbandingan ringkasan lokal vs file masuk serta peringatan otomatis jika `updatedAt` lokal lebih baru.
+2. **Opsi Cloud Sync Ringan (Firebase Realtime DB / Supabase REST)**:
+   - Mendukung konfigurasi via `.env` (`VITE_SYNC_PROFILE_ID`, `VITE_FIREBASE_DB_URL`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`) atau pengaturan lokal di browser tanpa meng-hardcode kredensial/API key di kode.
+   - Menyinkronkan state berdasarkan **Profile ID** dan membandingkan timestamp pembaruan terakhir (`updatedAt`) agar data lama tidak menimpa data yang lebih baru.
+   - **Terkontrol & Hemat Kuota**: Tidak ada polling background terus-menerus; sinkronisasi hanya berjalan saat menekan tombol **`Sync Progress`** (atau opsional 1x saat halaman dibuka) dengan `localStorage` sebagai cache utama.
 
 ### Cara 3: Build Native Android `.APK` dengan Capacitor (Opsional)
 Proyek ini sudah dilengkapi [`capacitor.config.json`](./capacitor.config.json) (`appId: com.thumpalalvin.gameoflife`):
