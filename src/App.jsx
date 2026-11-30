@@ -1,7 +1,15 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Gamepad2, Calendar, Sparkles, Flame, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import {
+  Gamepad2,
+  Calendar,
+  Sparkles,
+  Flame,
+  AlertTriangle,
+  CheckCircle2,
+} from 'lucide-react';
 import EndGoalCard from './components/EndGoalCard';
 import PlayerStatsSection from './components/PlayerStatsSection';
+import SmartRoadmapPlanner from './components/SmartRoadmapPlanner';
 import DailyQuestsSection from './components/DailyQuestsSection';
 import DevTestingControls from './components/DevTestingControls';
 import {
@@ -12,6 +20,7 @@ import {
   hasEarnedStrikeToday,
   toggleQuestCompletion,
   advanceToNextDay,
+  applyRoadmapToState,
   formatDisplayDate,
 } from './utils/gamification';
 
@@ -24,10 +33,10 @@ export default function App() {
     saveStateToStorage(gameState);
   }, [gameState]);
 
-  // Auto-dismiss feedback banner after 4.5 seconds
+  // Auto-dismiss feedback banner after 5 seconds
   useEffect(() => {
     if (!banner) return;
-    const timer = setTimeout(() => setBanner(null), 4500);
+    const timer = setTimeout(() => setBanner(null), 5000);
     return () => clearTimeout(timer);
   }, [banner]);
 
@@ -45,11 +54,44 @@ export default function App() {
         ...updatedGoal,
         updatedAt: prev.currentDate,
       },
+      roadmap: prev.roadmap
+        ? {
+            ...prev.roadmap,
+            endGoalTitle: updatedGoal.title || prev.roadmap.endGoalTitle,
+          }
+        : null,
     }));
     setBanner({
       tone: 'indigo',
       title: 'Tujuan Akhir Diperbarui',
-      message: `End Goal aktif telah disimpan ke localStorage.`,
+      message: 'End Goal aktif telah disimpan ke localStorage.',
+    });
+  }, []);
+
+  const handleApplyRoadmap = useCallback((newRoadmap) => {
+    setGameState((prev) => applyRoadmapToState(prev, newRoadmap));
+    setBanner({
+      tone: 'emerald',
+      title: `Smart Roadmap (${newRoadmap.durationDays} Hari) Berhasil Dibuat!`,
+      message: `${newRoadmap.generatorMessage} Dimulai dari Hari ke-1 (${newRoadmap.milestones.length} Anak Tangga).`,
+    });
+  }, []);
+
+  const handleUpdateRoadmapMilestones = useCallback((updatedMilestones) => {
+    setGameState((prev) => {
+      if (!prev.roadmap) return prev;
+      return {
+        ...prev,
+        roadmap: {
+          ...prev.roadmap,
+          milestones: updatedMilestones,
+        },
+      };
+    });
+    setBanner({
+      tone: 'indigo',
+      title: 'Anak Tangga (Milestones) Diperbarui',
+      message: 'Perubahan daftar dan rentang hari milestone telah disimpan ke localStorage.',
     });
   }, []);
 
@@ -67,7 +109,11 @@ export default function App() {
         }
 
         setBanner({
-          tone: event.leveledUp ? 'violet' : event.strikeIncremented ? 'amber' : 'emerald',
+          tone: event.leveledUp
+            ? 'violet'
+            : event.strikeIncremented
+            ? 'amber'
+            : 'emerald',
           title: event.leveledUp
             ? `LEVEL UP! Sekarang Level ${event.newLevel}`
             : event.strikeIncremented
@@ -87,27 +133,31 @@ export default function App() {
     });
   }, []);
 
-  const handleAddQuest = useCallback(({ title, xp, category }) => {
-    const newQuest = {
-      id: `quest-${Date.now()}`,
-      title,
-      xp: Number(xp),
-      category: category || 'Custom',
-      completed: false,
-      completedAt: null,
-    };
+  const handleAddQuest = useCallback(
+    ({ title, xp, estimatedMinutes, category }) => {
+      const newQuest = {
+        id: `quest-${Date.now()}`,
+        title,
+        xp: Number(xp),
+        estimatedMinutes: Number(estimatedMinutes) || 30,
+        category: category || 'Custom',
+        completed: false,
+        completedAt: null,
+      };
 
-    setGameState((prev) => ({
-      ...prev,
-      quests: [...prev.quests, newQuest],
-    }));
+      setGameState((prev) => ({
+        ...prev,
+        quests: [...prev.quests, newQuest],
+      }));
 
-    setBanner({
-      tone: 'indigo',
-      title: 'Misi Baru Ditambahkan',
-      message: `"${title}" (+${xp} XP) berhasil ditambahkan ke daftar misi harian.`,
-    });
-  }, []);
+      setBanner({
+        tone: 'indigo',
+        title: 'Misi Baru Ditambahkan',
+        message: `"${title}" (${newQuest.estimatedMinutes} menit • +${xp} XP) berhasil ditambahkan ke daftar misi hari ini.`,
+      });
+    },
+    []
+  );
 
   const handleDeleteQuest = useCallback((questId) => {
     setGameState((prev) => ({
@@ -118,24 +168,36 @@ export default function App() {
 
   const handleSimulateNextDay = useCallback((daysToAdvance = 1) => {
     setGameState((prev) => {
-      const { nextState, streakReset, previousStreak } = advanceToNextDay(
-        prev,
-        daysToAdvance
-      );
+      const {
+        nextState,
+        streakReset,
+        previousStreak,
+        protectedByRestDay,
+      } = advanceToNextDay(prev, daysToAdvance);
+
+      const roadmapDayLabel = nextState.roadmap
+        ? ` (Roadmap Hari ke-${nextState.roadmap.currentDay} / ${nextState.roadmap.durationDays})`
+        : '';
 
       if (streakReset) {
         setBanner({
           tone: 'rose',
           title: 'Daily Strike Reset ke 0!',
-          message: `Melewati lebih dari 1 hari tanpa menyelesaikan misi (streak sebelumnya: ${previousStreak} hari). Selesaikan misi hari ini untuk memulai streak baru!`,
+          message: `Melewati lebih dari 1 hari aktif tanpa menyelesaikan misi (streak sebelumnya: ${previousStreak} hari). Selesaikan misi hari ini untuk memulai streak baru!`,
+        });
+      } else if (protectedByRestDay) {
+        setBanner({
+          tone: 'emerald',
+          title: `Lanjut dari Rest Day ke ${formatDisplayDate(nextState.currentDate)}${roadmapDayLabel}`,
+          message: `Daily Strike kamu (${nextState.dailyStrike} hari) tetap aman tanpa penalti karena hari sebelumnya adalah Rest / Recovery Day!`,
         });
       } else {
         setBanner({
           tone: 'indigo',
-          title: `Berpindah ke ${formatDisplayDate(nextState.currentDate)}`,
+          title: `Berpindah ke ${formatDisplayDate(nextState.currentDate)}${roadmapDayLabel}`,
           message:
             nextState.dailyStrike > 0
-              ? `Semua misi harian telah di-reset. Selesaikan minimal 1 misi hari ini untuk melanjutkan streak ${nextState.dailyStrike} harimu!`
+              ? `Misi hari ini telah dimuat dari localStorage (0 pemanggilan API). Selesaikan minimal 1 misi untuk melanjutkan streak ${nextState.dailyStrike} harimu!`
               : 'Hari baru dimulai. Selesaikan misi pertamamu hari ini untuk mendapatkan +1 Daily Strike!',
         });
       }
@@ -150,7 +212,7 @@ export default function App() {
     setBanner({
       tone: 'slate',
       title: 'Data Berhasil Di-reset',
-      message: 'Seluruh progres di localStorage telah dikembalikan ke kondisi awal MVP.',
+      message: 'Seluruh progres di localStorage telah dikembalikan ke kondisi awal.',
     });
   }, []);
 
@@ -169,11 +231,11 @@ export default function App() {
                   Game of Life
                 </h1>
                 <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-indigo-700 ring-1 ring-indigo-200/60">
-                  MVP Tahap 1
+                  Smart Roadmap Planner
                 </span>
               </div>
               <p className="text-xs text-slate-500">
-                Personal Gamification Dashboard • LocalStorage Persistence
+                Personal Gamification &amp; Adaptive Study Planner • LocalStorage Persistence
               </p>
             </div>
           </div>
@@ -250,15 +312,27 @@ export default function App() {
           currentDate={gameState.currentDate}
         />
 
-        {/* 3. Daily Quests List */}
+        {/* 3. Smart Roadmap, Time & Duration Planner */}
+        <SmartRoadmapPlanner
+          endGoal={gameState.endGoal}
+          currentDate={gameState.currentDate}
+          roadmap={gameState.roadmap}
+          onApplyRoadmap={handleApplyRoadmap}
+          onAdvanceDay={() => handleSimulateNextDay(1)}
+          onUpdateRoadmapMilestones={handleUpdateRoadmapMilestones}
+        />
+
+        {/* 4. Daily Quests List (Current Day Quests + Rest Day handling) */}
         <DailyQuestsSection
           quests={gameState.quests}
           onToggleQuest={handleToggleQuest}
           onDeleteQuest={handleDeleteQuest}
           hasStrikeToday={hasStrikeToday}
+          roadmap={gameState.roadmap}
+          onAdvanceDay={() => handleSimulateNextDay(1)}
         />
 
-        {/* 4. Dev / Testing Controls */}
+        {/* 5. Dev / Testing Controls */}
         <DevTestingControls
           currentDate={gameState.currentDate}
           onAddQuest={handleAddQuest}
@@ -269,7 +343,7 @@ export default function App() {
 
       {/* Minimal Footer */}
       <footer className="border-t border-slate-200/70 bg-white py-4 text-center text-xs text-slate-400">
-        Game of Life MVP Tahap 1 • React (Vite) + Tailwind CSS • Disimpan otomatis di browser (localStorage)
+        Game of Life • Smart Roadmap, Time &amp; Duration Planner • React (Vite) + Tailwind CSS • LocalStorage Persistence
       </footer>
     </div>
   );

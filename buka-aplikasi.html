@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Game of Life — MVP Tahap 1 (Instant Browser Preview)</title>
+    <title>Game of Life — Smart Roadmap, Time & Duration Planner</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -19,6 +19,14 @@
         },
       };
     </script>
+    <!-- PDF.js (pdfjs-dist CDN build for client-side PDF extraction) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <script>
+      if (window.pdfjsLib) {
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+          'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+      }
+    </script>
     <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
@@ -30,9 +38,10 @@
       const { useState, useEffect, useCallback } = React;
 
       // ============================================================================
-      // 1. GAMIFICATION & LOCALSTORAGE UTILS (Identik dengan src/utils/gamification.js)
+      // 1. GAMIFICATION & LOCALSTORAGE UTILS (src/utils/gamification.js)
       // ============================================================================
       const STORAGE_KEY = 'game_of_life_mvp_v1';
+      const LOCAL_API_KEY_STORAGE = 'game_of_life_gemini_api_key_v1';
       const XP_PER_LEVEL = 100;
 
       function formatDateISO(dateInput = new Date()) {
@@ -103,9 +112,14 @@
         return lastStrikeDate === currentDate;
       }
 
-      function evaluateStreakStatus({ dailyStrike, lastStrikeDate, currentDate }) {
+      function evaluateStreakStatus({
+        dailyStrike,
+        lastStrikeDate,
+        restProtectedDate = null,
+        currentDate,
+      }) {
         const safeStreak = Math.max(0, Number(dailyStrike) || 0);
-        if (!lastStrikeDate) {
+        if (!lastStrikeDate && !restProtectedDate) {
           return {
             dailyStrike: 0,
             hasStrikeToday: false,
@@ -114,9 +128,7 @@
           };
         }
 
-        const diff = getDayDifference(lastStrikeDate, currentDate);
-
-        if (diff === 0) {
+        if (lastStrikeDate === currentDate) {
           return {
             dailyStrike: safeStreak,
             hasStrikeToday: true,
@@ -125,12 +137,20 @@
           };
         }
 
-        if (diff === 1) {
+        const anchorDate =
+          restProtectedDate &&
+          (!lastStrikeDate || getDayDifference(lastStrikeDate, restProtectedDate) > 0)
+            ? restProtectedDate
+            : lastStrikeDate;
+
+        const diff = getDayDifference(anchorDate, currentDate);
+
+        if (diff === 0 || diff === 1) {
           return {
             dailyStrike: safeStreak,
             hasStrikeToday: false,
             isStreakBroken: false,
-            daysSinceLastStrike: 1,
+            daysSinceLastStrike: diff,
           };
         }
 
@@ -142,11 +162,20 @@
         };
       }
 
+      function syncQuestsToRoadmap(roadmap, quests) {
+        if (!roadmap || !Array.isArray(roadmap.days)) return roadmap;
+        const currentDayNum = Number(roadmap.currentDay) || 1;
+        return {
+          ...roadmap,
+          days: roadmap.days.map((dayObj) =>
+            Number(dayObj.dayNumber) === currentDayNum ? { ...dayObj, quests } : dayObj
+          ),
+        };
+      }
+
       function toggleQuestCompletion(state, questId) {
         const targetQuest = state.quests.find((q) => q.id === questId);
-        if (!targetQuest) {
-          return { nextState: state, event: null };
-        }
+        if (!targetQuest) return { nextState: state, event: null };
 
         const isCompleting = !targetQuest.completed;
         const currentDate = state.currentDate;
@@ -154,13 +183,11 @@
 
         const updatedQuests = state.quests.map((q) =>
           q.id === questId
-            ? {
-                ...q,
-                completed: isCompleting,
-                completedAt: isCompleting ? currentDate : null,
-              }
+            ? { ...q, completed: isCompleting, completedAt: isCompleting ? currentDate : null }
             : q
         );
+
+        const updatedRoadmap = syncQuestsToRoadmap(state.roadmap, updatedQuests);
 
         if (isCompleting) {
           const newTotalXp = state.totalXp + Number(targetQuest.xp || 0);
@@ -170,6 +197,7 @@
           const streakEval = evaluateStreakStatus({
             dailyStrike: state.dailyStrike,
             lastStrikeDate: state.lastStrikeDate,
+            restProtectedDate: state.restProtectedDate,
             currentDate,
           });
 
@@ -182,24 +210,22 @@
           if (!streakEval.hasStrikeToday) {
             nextPreTodayStrike = streakEval.dailyStrike;
             nextPreTodayStrikeDate = streakEval.isStreakBroken ? null : state.lastStrikeDate;
-
             nextDailyStrike = streakEval.dailyStrike + 1;
             nextLastStrikeDate = currentDate;
             strikeIncremented = true;
           }
 
-          const nextState = {
-            ...state,
-            totalXp: newTotalXp,
-            dailyStrike: nextDailyStrike,
-            lastStrikeDate: nextLastStrikeDate,
-            preTodayStrike: nextPreTodayStrike,
-            preTodayStrikeDate: nextPreTodayStrikeDate,
-            quests: updatedQuests,
-          };
-
           return {
-            nextState,
+            nextState: {
+              ...state,
+              totalXp: newTotalXp,
+              dailyStrike: nextDailyStrike,
+              lastStrikeDate: nextLastStrikeDate,
+              preTodayStrike: nextPreTodayStrike,
+              preTodayStrikeDate: nextPreTodayStrikeDate,
+              quests: updatedQuests,
+              roadmap: updatedRoadmap,
+            },
             event: {
               type: 'QUEST_COMPLETED',
               questTitle: targetQuest.title,
@@ -222,16 +248,15 @@
             nextLastStrikeDate = state.preTodayStrikeDate ?? null;
           }
 
-          const nextState = {
-            ...state,
-            totalXp: newTotalXp,
-            dailyStrike: nextDailyStrike,
-            lastStrikeDate: nextLastStrikeDate,
-            quests: updatedQuests,
-          };
-
           return {
-            nextState,
+            nextState: {
+              ...state,
+              totalXp: newTotalXp,
+              dailyStrike: nextDailyStrike,
+              lastStrikeDate: nextLastStrikeDate,
+              quests: updatedQuests,
+              roadmap: updatedRoadmap,
+            },
             event: {
               type: 'QUEST_UNCHECKED',
               questTitle: targetQuest.title,
@@ -245,32 +270,88 @@
         const nextDate = addDaysISO(state.currentDate, daysToAdvance);
         const previousStreak = state.dailyStrike;
 
+        const activeRoadmap = state.roadmap;
+        const currentRoadmapDayObj =
+          activeRoadmap && Array.isArray(activeRoadmap.days)
+            ? activeRoadmap.days.find(
+                (d) => Number(d.dayNumber) === Number(activeRoadmap.currentDay)
+              )
+            : null;
+        const isLeavingRestDay = Boolean(currentRoadmapDayObj?.isRestDay);
+
+        let nextRestProtectedDate = state.restProtectedDate || null;
+        if (isLeavingRestDay && daysToAdvance === 1 && state.dailyStrike > 0) {
+          const currentStreakEval = evaluateStreakStatus({
+            dailyStrike: state.dailyStrike,
+            lastStrikeDate: state.lastStrikeDate,
+            restProtectedDate: state.restProtectedDate,
+            currentDate: state.currentDate,
+          });
+          if (!currentStreakEval.isStreakBroken) {
+            nextRestProtectedDate = state.currentDate;
+          }
+        }
+
         const streakEval = evaluateStreakStatus({
           dailyStrike: state.dailyStrike,
           lastStrikeDate: state.lastStrikeDate,
+          restProtectedDate: nextRestProtectedDate,
           currentDate: nextDate,
         });
 
-        const resetQuests = state.quests.map((q) => ({
-          ...q,
-          completed: false,
-          completedAt: null,
-        }));
+        let nextRoadmap = activeRoadmap;
+        let nextQuests = state.quests.map((q) => ({ ...q, completed: false, completedAt: null }));
 
-        const nextState = {
-          ...state,
-          currentDate: nextDate,
-          dailyStrike: streakEval.dailyStrike,
-          lastStrikeDate: streakEval.isStreakBroken ? null : state.lastStrikeDate,
-          preTodayStrike: streakEval.dailyStrike,
-          preTodayStrikeDate: streakEval.isStreakBroken ? null : state.lastStrikeDate,
-          quests: resetQuests,
-        };
+        if (
+          activeRoadmap &&
+          Array.isArray(activeRoadmap.days) &&
+          activeRoadmap.currentDay < activeRoadmap.durationDays
+        ) {
+          const nextDayNum = Math.min(
+            activeRoadmap.durationDays,
+            Number(activeRoadmap.currentDay) + daysToAdvance
+          );
+          const targetDayObj = activeRoadmap.days.find(
+            (d) => Number(d.dayNumber) === nextDayNum
+          );
+          if (targetDayObj) {
+            nextQuests = targetDayObj.quests.map((q) => ({ ...q }));
+            nextRoadmap = { ...activeRoadmap, currentDay: nextDayNum };
+          }
+        }
 
         return {
-          nextState,
+          nextState: {
+            ...state,
+            currentDate: nextDate,
+            dailyStrike: streakEval.dailyStrike,
+            lastStrikeDate: streakEval.isStreakBroken ? null : state.lastStrikeDate,
+            restProtectedDate: streakEval.isStreakBroken ? null : nextRestProtectedDate,
+            preTodayStrike: streakEval.dailyStrike,
+            preTodayStrikeDate: streakEval.isStreakBroken ? null : state.lastStrikeDate,
+            quests: nextQuests,
+            roadmap: nextRoadmap,
+          },
           streakReset: streakEval.isStreakBroken,
           previousStreak,
+          protectedByRestDay:
+            isLeavingRestDay && !streakEval.isStreakBroken && state.dailyStrike > 0,
+        };
+      }
+
+      function applyRoadmapToState(state, roadmap) {
+        if (!roadmap || !Array.isArray(roadmap.days) || roadmap.days.length === 0) return state;
+        const day1 = roadmap.days[0];
+        return {
+          ...state,
+          currentDate: day1.dateISO || state.currentDate,
+          endGoal: {
+            ...state.endGoal,
+            title: roadmap.endGoalTitle || state.endGoal.title,
+            updatedAt: day1.dateISO || state.currentDate,
+          },
+          quests: day1.quests.map((q) => ({ ...q })),
+          roadmap: { ...roadmap, currentDay: 1 },
         };
       }
 
@@ -286,13 +367,16 @@
           totalXp: 40,
           dailyStrike: 0,
           lastStrikeDate: null,
+          restProtectedDate: null,
           preTodayStrike: 0,
           preTodayStrikeDate: null,
           currentDate: today,
+          roadmap: null,
           quests: [
             {
               id: 'quest-1',
               title: 'Deep Work Coding / Belajar Arsitektur Sistem (60 Menit)',
+              estimatedMinutes: 60,
               xp: 50,
               category: 'Intelligence',
               completed: false,
@@ -301,6 +385,7 @@
             {
               id: 'quest-2',
               title: 'Olahraga / Latihan Fisik Ringan (30 Menit)',
+              estimatedMinutes: 30,
               xp: 30,
               category: 'Vitality',
               completed: false,
@@ -309,6 +394,7 @@
             {
               id: 'quest-3',
               title: 'Membaca Buku / Dokumentasi Teknis (15 Halaman)',
+              estimatedMinutes: 25,
               xp: 25,
               category: 'Wisdom',
               completed: false,
@@ -317,6 +403,7 @@
             {
               id: 'quest-4',
               title: 'Review Progres Harian & Rencana Esok Hari',
+              estimatedMinutes: 15,
               xp: 20,
               category: 'Discipline',
               completed: false,
@@ -332,14 +419,15 @@
           if (!raw) return getInitialState();
           const parsed = JSON.parse(raw);
           const fallback = getInitialState();
-
           const currentDate = parsed.currentDate || fallback.currentDate;
           const lastStrikeDate = parsed.lastStrikeDate || null;
+          const restProtectedDate = parsed.restProtectedDate || null;
           const rawStreak = typeof parsed.dailyStrike === 'number' ? parsed.dailyStrike : 0;
 
           const streakEval = evaluateStreakStatus({
             dailyStrike: rawStreak,
             lastStrikeDate,
+            restProtectedDate,
             currentDate,
           });
 
@@ -358,7 +446,9 @@
             totalXp: Math.max(0, Number(parsed.totalXp) || 0),
             dailyStrike: streakEval.dailyStrike,
             lastStrikeDate: streakEval.isStreakBroken ? null : lastStrikeDate,
+            restProtectedDate: streakEval.isStreakBroken ? null : restProtectedDate,
             currentDate,
+            roadmap: parsed.roadmap || null,
             quests: Array.isArray(parsed.quests) ? parsed.quests : fallback.quests,
           };
         } catch (err) {
@@ -373,7 +463,371 @@
       }
 
       // ============================================================================
-      // 2. KOMPONEN UI DASHBOARD
+      // 2. PDF PARSER, DURATION ESTIMATOR & ROADMAP GENERATOR
+      // ============================================================================
+      const DAYS_OF_WEEK = [
+        { id: 1, short: 'Sen', label: 'Senin' },
+        { id: 2, short: 'Sel', label: 'Selasa' },
+        { id: 3, short: 'Rab', label: 'Rabu' },
+        { id: 4, short: 'Kam', label: 'Kamis' },
+        { id: 5, short: 'Jum', label: 'Jumat' },
+        { id: 6, short: 'Sab', label: 'Sabtu' },
+        { id: 0, short: 'Min', label: 'Minggu' },
+      ];
+      const DAILY_MINUTE_PRESETS = [30, 45, 60, 90, 120];
+
+      function getWeekdayFromISO(dateStr) {
+        const [year, month, day] = dateStr.split('-').map(Number);
+        return new Date(year, month - 1, day).getDay();
+      }
+
+      function getDayNameFromISO(dateStr) {
+        const dayInt = getWeekdayFromISO(dateStr);
+        const found = DAYS_OF_WEEK.find((d) => d.id === dayInt);
+        return found ? found.label : '';
+      }
+
+      function isDateActiveStudyDay(dateStr, activeDays = [1, 2, 3, 4, 5]) {
+        if (!Array.isArray(activeDays) || activeDays.length === 0) return true;
+        return activeDays.includes(getWeekdayFromISO(dateStr));
+      }
+
+      function formatMinutesLabel(minutes) {
+        const mins = Math.max(1, Number(minutes) || 60);
+        if (mins < 60) return `${mins} menit`;
+        const hours = +(mins / 60).toFixed(1);
+        return `${mins} menit (${hours} jam)`;
+      }
+
+      function extractCandidateTopics(rawText) {
+        if (!rawText || rawText.trim().length < 25) return [];
+        const segments = rawText
+          .split(/(?:[\r\n]+|[•●▪]|(?:\b(?:Bab|Chapter|Modul|Module|Bagian|Tahap|Minggu|Week)\s+\d+[:.-]?))/i)
+          .map((s) => s.trim())
+          .filter((s) => s.length >= 12 && s.length <= 110);
+
+        const uniqueTopics = [];
+        for (const seg of segments) {
+          const cleaned = seg.replace(/^[-–—0-9.)+\s]+/, '').trim();
+          if (cleaned.length >= 10 && !uniqueTopics.some((t) => t.toLowerCase() === cleaned.toLowerCase())) {
+            uniqueTopics.push(cleaned);
+          }
+          if (uniqueTopics.length >= 5) break;
+        }
+        return uniqueTopics;
+      }
+
+      async function extractPdfTextFromFile(file) {
+        try {
+          const arrayBuffer = await file.arrayBuffer();
+          if (!window.pdfjsLib) throw new Error('pdfjs-dist belum siap.');
+          const loadingTask = window.pdfjsLib.getDocument({ data: arrayBuffer });
+          const pdfDocument = await loadingTask.promise;
+          const pageCount = pdfDocument.numPages || 0;
+          const pageTexts = [];
+          for (let pageNum = 1; pageNum <= pageCount; pageNum++) {
+            const page = await pdfDocument.getPage(pageNum);
+            const textContent = await page.getTextContent();
+            const strings = (textContent.items || []).map((item) => item.str || '').filter(Boolean);
+            pageTexts.push(strings.join(' '));
+          }
+          const fullText = pageTexts.join('\n').replace(/\s+/g, ' ').trim();
+          const words = fullText ? fullText.split(/\s+/).filter(Boolean) : [];
+          const wordCount = words.length;
+          const isEmptyOrMinimal = wordCount < 25;
+
+          return {
+            fileName: file.name,
+            pageCount,
+            text: fullText,
+            wordCount,
+            isEmptyOrMinimal,
+            extractedTopics: extractCandidateTopics(fullText),
+            warningMessage: isEmptyOrMinimal
+              ? 'Teks PDF kosong atau sangat sedikit (kemungkinan berupa scan gambar/diagram). Mode Fallback Aman diaktifkan: kamu tetap bisa mengedit Anak Tangga (Milestones) secara manual.'
+              : null,
+          };
+        } catch (err) {
+          return {
+            fileName: file.name,
+            pageCount: 1,
+            text: '',
+            wordCount: 0,
+            isEmptyOrMinimal: true,
+            extractedTopics: [],
+            warningMessage:
+              'Tidak dapat membaca teks dari PDF ini (file berupa gambar/diagram). Mode Fallback Aman diaktifkan secara otomatis.',
+          };
+        }
+      }
+
+      function estimateOptimalDuration({
+        endGoalTitle = '',
+        pdfText = '',
+        pdfPageCount = 0,
+        manualMilestones = [],
+        activeDays = [1, 2, 3, 4, 5],
+        dailyMinutes = 60,
+      }) {
+        const safeDailyMinutes = Math.max(15, Number(dailyMinutes) || 60);
+        const safeActiveDaysCount = Math.max(1, Array.isArray(activeDays) && activeDays.length > 0 ? activeDays.length : 5);
+        const words = pdfText ? pdfText.trim().split(/\s+/).filter(Boolean) : [];
+        const wordCount = words.length;
+        const validMilestones = (manualMilestones || []).filter((m) => m && m.title && m.title.trim());
+        const milestoneCount = Math.max(3, validMilestones.length || 4);
+
+        let totalEstimatedMinutes = 0;
+        let usedFallbackEstimation = false;
+        let sourceExplanation = '';
+
+        if (wordCount >= 30) {
+          const readingAndPracticeMins = Math.round((wordCount / 150) * 35);
+          const pageBonusMins = Math.max(0, Number(pdfPageCount) || 1) * 30;
+          totalEstimatedMinutes = Math.min(5400, Math.max(milestoneCount * 90, readingAndPracticeMins + pageBonusMins));
+          sourceExplanation = `isi materi PDF (${wordCount} kata / ${pdfPageCount || 1} halaman)`;
+        } else {
+          usedFallbackEstimation = true;
+          const goalLengthFactor = endGoalTitle && endGoalTitle.length > 45 ? 1.15 : 1.0;
+          totalEstimatedMinutes = Math.round(milestoneCount * 150 * goalLengthFactor);
+          sourceExplanation = `${milestoneCount} anak tangga (milestones) pada mode estimasi lokal`;
+        }
+
+        const requiredActiveDays = Math.max(milestoneCount, Math.ceil(totalEstimatedMinutes / safeDailyMinutes));
+        const rawCalendarDays = Math.ceil((requiredActiveDays * 7) / safeActiveDaysCount);
+        const recommendedDurationDays = Math.min(60, Math.max(milestoneCount, rawCalendarDays));
+        const estimatedRestDays = Math.max(0, recommendedDurationDays - requiredActiveDays);
+        const totalEstimatedHours = +(totalEstimatedMinutes / 60).toFixed(1);
+
+        return {
+          recommendedDurationDays,
+          requiredActiveDays,
+          estimatedRestDays,
+          totalEstimatedMinutes,
+          totalEstimatedHours,
+          usedFallbackEstimation,
+          rationale: `Berdasarkan ${sourceExplanation} dengan target belajar ${safeDailyMinutes} menit/hari pada ${safeActiveDaysCount} hari aktif/minggu (~${totalEstimatedHours} jam total belajar efektif), disarankan total durasi ${recommendedDurationDays} hari kalender (${requiredActiveDays} hari belajar aktif + ${estimatedRestDays} hari istirahat/recovery).`,
+        };
+      }
+
+      function getDefaultMilestones(endGoalTitle = '', extractedTopics = []) {
+        if (Array.isArray(extractedTopics) && extractedTopics.length >= 2) {
+          return extractedTopics.map((topic, idx) => ({
+            id: `ms-${idx + 1}`,
+            title: topic,
+            description: `Tahap ${idx + 1}: Memahami konsep inti, latihan terarah, dan evaluasi untuk "${topic}".`,
+          }));
+        }
+        const cleanGoal = (endGoalTitle || 'Tujuan Akhir Utama').trim();
+        return [
+          {
+            id: 'ms-1',
+            title: `Fondasi & Pemetaan Konsep Dasar — ${cleanGoal}`,
+            description: 'Memahami konsep fundamental, menyiapkan lingkungan belajar/kerja, dan memetakan materi inti.',
+          },
+          {
+            id: 'ms-2',
+            title: 'Pendalaman Materi Inti & Latihan Terstruktur',
+            description: 'Mempelajari komponen utama secara mendalam disertai latihan praktik bertahap.',
+          },
+          {
+            id: 'ms-3',
+            title: 'Implementasi Proyek / Studi Kasus Nyata',
+            description: 'Menerapkan seluruh materi yang telah dipelajari ke dalam proyek nyata atau simulasi komprehensif.',
+          },
+          {
+            id: 'ms-4',
+            title: 'Evaluasi, Optimasi & Finalisasi Tujuan Akhir',
+            description: 'Me-review hasil praktik, memperbaiki kelemahan, dan merampungkan target Tujuan Akhir.',
+          },
+        ];
+      }
+
+      function distributeMilestonesAcrossDays(rawMilestones, durationDays) {
+        const safeDuration = Math.max(1, Number(durationDays) || 14);
+        const validList =
+          Array.isArray(rawMilestones) && rawMilestones.length > 0
+            ? rawMilestones.filter((m) => m && m.title && m.title.trim())
+            : getDefaultMilestones();
+        const count = validList.length;
+        const distributed = [];
+        for (let i = 0; i < count; i++) {
+          const startDay = Math.floor((i * safeDuration) / count) + 1;
+          const nextStart = Math.floor(((i + 1) * safeDuration) / count) + 1;
+          const endDay = Math.max(startDay, Math.min(safeDuration, nextStart - 1));
+          distributed.push({
+            id: validList[i].id || `ms-${i + 1}`,
+            order: i + 1,
+            title: validList[i].title.trim(),
+            description:
+              (validList[i].description || '').trim() ||
+              `Fokus penyelesaian tahap ${i + 1} pada Hari ke-${startDay} s/d Hari ke-${endDay}.`,
+            startDay,
+            endDay: i === count - 1 ? safeDuration : endDay,
+          });
+        }
+        return distributed;
+      }
+
+      function buildActiveDayQuests({ dayNumber, milestone, dailyMinutes, dayIndexInMilestone }) {
+        const totalMins = Math.max(15, Number(dailyMinutes) || 60);
+        if (totalMins <= 35) {
+          const m1 = Math.round(totalMins * 0.6);
+          const m2 = Math.max(5, totalMins - m1);
+          return [
+            {
+              id: `rm-d${dayNumber}-q1`,
+              title: `[Tahap ${milestone.order}] Pelajari & Praktik Inti: ${milestone.title} (Sesi #${dayIndexInMilestone})`,
+              estimatedMinutes: m1,
+              xp: Math.max(20, Math.round(m1 * 1.2)),
+              category: 'Intelligence',
+              completed: false,
+              completedAt: null,
+              isOptional: false,
+              milestoneId: milestone.id,
+            },
+            {
+              id: `rm-d${dayNumber}-q2`,
+              title: `[Tahap ${milestone.order}] Rangkum Catatan & Evaluasi Progres Hari ke-${dayNumber}`,
+              estimatedMinutes: m2,
+              xp: Math.max(15, Math.round(m2 * 1.2)),
+              category: 'Wisdom',
+              completed: false,
+              completedAt: null,
+              isOptional: false,
+              milestoneId: milestone.id,
+            },
+          ];
+        }
+        const m1 = Math.round(totalMins * 0.4);
+        const m2 = Math.round(totalMins * 0.4);
+        const m3 = Math.max(10, totalMins - m1 - m2);
+        return [
+          {
+            id: `rm-d${dayNumber}-q1`,
+            title: `[Tahap ${milestone.order}] Deep Study & Eksplorasi Materi: ${milestone.title}`,
+            estimatedMinutes: m1,
+            xp: Math.max(25, Math.round(m1 * 1.1)),
+            category: 'Intelligence',
+            completed: false,
+            completedAt: null,
+            isOptional: false,
+            milestoneId: milestone.id,
+          },
+          {
+            id: `rm-d${dayNumber}-q2`,
+            title: `[Tahap ${milestone.order}] Latihan Praktik / Implementasi Mandiri (Hari ke-${dayNumber})`,
+            estimatedMinutes: m2,
+            xp: Math.max(25, Math.round(m2 * 1.2)),
+            category: 'Discipline',
+            completed: false,
+            completedAt: null,
+            isOptional: false,
+            milestoneId: milestone.id,
+          },
+          {
+            id: `rm-d${dayNumber}-q3`,
+            title: `[Tahap ${milestone.order}] Review Aktif & Dokumentasi Hasil Belajar`,
+            estimatedMinutes: m3,
+            xp: Math.max(15, Math.round(m3 * 1.1)),
+            category: 'Wisdom',
+            completed: false,
+            completedAt: null,
+            isOptional: false,
+            milestoneId: milestone.id,
+          },
+        ];
+      }
+
+      function buildRestDayQuests({ dayNumber, milestone }) {
+        return [
+          {
+            id: `rm-d${dayNumber}-rest-q1`,
+            title: `(Opsional — Rest Day) Review Ringan 10 Menit atau Istirahat Aktif (${milestone.title})`,
+            estimatedMinutes: 15,
+            xp: 20,
+            category: 'Vitality',
+            completed: false,
+            completedAt: null,
+            isOptional: true,
+            milestoneId: milestone.id,
+          },
+        ];
+      }
+
+      function generateLocalFallbackRoadmap({
+        endGoalTitle,
+        pdfMeta = null,
+        manualMilestones = [],
+        activeDays = [1, 2, 3, 4, 5],
+        dailyMinutes = 60,
+        durationDays = 14,
+        startDateISO = formatDateISO(new Date()),
+        fallbackReason = 'Jadwal berhasil dibuat dengan Local Smart Fallback (0 Token).',
+      }) {
+        const safeDuration = Math.min(90, Math.max(1, Number(durationDays) || 14));
+        const safeDailyMinutes = Math.max(15, Number(dailyMinutes) || 60);
+        const safeActiveDays = Array.isArray(activeDays) && activeDays.length > 0 ? activeDays : [1, 2, 3, 4, 5];
+        const extractedTopics = pdfMeta && pdfMeta.text ? extractCandidateTopics(pdfMeta.text) : [];
+        const seedMilestones =
+          Array.isArray(manualMilestones) && manualMilestones.some((m) => m && m.title && m.title.trim())
+            ? manualMilestones
+            : getDefaultMilestones(endGoalTitle, extractedTopics);
+        const milestones = distributeMilestonesAcrossDays(seedMilestones, safeDuration);
+
+        const days = [];
+        for (let d = 1; d <= safeDuration; d++) {
+          const dateISO = addDaysISO(startDateISO, d - 1);
+          const dayName = getDayNameFromISO(dateISO);
+          const isActive = isDateActiveStudyDay(dateISO, safeActiveDays);
+          const activeMilestone =
+            milestones.find((m) => d >= m.startDay && d <= m.endDay) || milestones[milestones.length - 1];
+          const dayIndexInMilestone = Math.max(1, d - activeMilestone.startDay + 1);
+
+          days.push({
+            dayNumber: d,
+            dateISO,
+            dayName,
+            isRestDay: !isActive,
+            milestoneId: activeMilestone.id,
+            milestoneTitle: activeMilestone.title,
+            targetMinutes: isActive ? safeDailyMinutes : 0,
+            quests: isActive
+              ? buildActiveDayQuests({
+                  dayNumber: d,
+                  milestone: activeMilestone,
+                  dailyMinutes: safeDailyMinutes,
+                  dayIndexInMilestone,
+                })
+              : buildRestDayQuests({ dayNumber: d, milestone: activeMilestone }),
+          });
+        }
+
+        return {
+          id: `roadmap-${Date.now()}`,
+          endGoalTitle: (endGoalTitle || 'Tujuan Akhir Utama').trim(),
+          createdAt: startDateISO,
+          startDateISO,
+          currentDay: 1,
+          durationDays: safeDuration,
+          dailyMinutes: safeDailyMinutes,
+          activeDays: safeActiveDays,
+          generatedMode: 'local_fallback',
+          generatorMessage: fallbackReason,
+          pdfMeta: pdfMeta
+            ? {
+                fileName: pdfMeta.fileName,
+                pageCount: pdfMeta.pageCount,
+                wordCount: pdfMeta.wordCount,
+                isEmptyOrMinimal: pdfMeta.isEmptyOrMinimal,
+              }
+            : null,
+          milestones,
+          days,
+        };
+      }
+
+      // ============================================================================
+      // 3. KOMPONEN UI DASHBOARD & SMART ROADMAP PLANNER
       // ============================================================================
 
       function EndGoalCard({ endGoal, onUpdateEndGoal }) {
@@ -406,7 +860,7 @@
         };
 
         return (
-          <section className="relative overflow-hidden rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm transition-all duration-200 hover:shadow-md sm:p-7">
+          <section className="relative overflow-hidden rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm sm:p-7">
             <div className="absolute inset-x-0 top-0 h-1.5 bg-gradient-to-r from-indigo-600 via-violet-500 to-sky-500" />
             <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
               <div className="flex items-start gap-3.5">
@@ -432,7 +886,7 @@
                 <button
                   type="button"
                   onClick={() => setIsEditing(true)}
-                  className="inline-flex items-center gap-1.5 self-start rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:border-indigo-200 hover:bg-indigo-50/60 hover:text-indigo-700"
+                  className="inline-flex items-center gap-1.5 self-start rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:border-indigo-200 hover:bg-indigo-50/60 hover:text-indigo-700"
                 >
                   ✏️ Ubah Tujuan
                 </button>
@@ -533,7 +987,6 @@
 
         return (
           <section className="grid grid-cols-1 gap-5 md:grid-cols-12">
-            {/* Level & XP Card */}
             <div className="flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm md:col-span-7">
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -572,21 +1025,17 @@
 
                 <div className="mt-6">
                   <div className="mb-2 flex items-center justify-between text-xs font-semibold">
-                    <span className="text-slate-700">
-                      Progres Level {level} ke Level {level + 1}
-                    </span>
+                    <span className="text-slate-700">Progres Level {level} ke Level {level + 1}</span>
                     <span className="text-indigo-700">
                       {currentLevelXp} / {xpForNextLevel} XP ({progressPercentage}%)
                     </span>
                   </div>
-
                   <div className="relative h-3.5 w-full overflow-hidden rounded-full bg-slate-100 p-0.5 ring-1 ring-inset ring-slate-200/70">
                     <div
                       style={{ width: `${progressPercentage}%` }}
                       className="h-full rounded-full bg-gradient-to-r from-indigo-600 via-violet-500 to-sky-500 transition-all duration-500 ease-out"
                     />
                   </div>
-
                   <div className="mt-2.5 flex items-center justify-between text-xs text-slate-500">
                     <span>0 XP</span>
                     <span className="font-medium text-slate-600">
@@ -598,7 +1047,6 @@
               </div>
             </div>
 
-            {/* Daily Strike Card */}
             <div className="flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm md:col-span-5">
               <div>
                 <div className="flex items-center gap-3.5">
@@ -666,112 +1114,686 @@
         );
       }
 
-      function DailyQuestsSection({ quests, onToggleQuest, onDeleteQuest, hasStrikeToday }) {
+      function SmartRoadmapPlanner({
+        endGoal,
+        currentDate,
+        roadmap,
+        onApplyRoadmap,
+        onAdvanceDay,
+        onUpdateRoadmapMilestones,
+      }) {
+        const [isConfiguring, setIsConfiguring] = useState(!roadmap);
+        const [showConfirmRegenerate, setShowConfirmRegenerate] = useState(false);
+
+        const [goalInput, setGoalInput] = useState(endGoal?.title || '');
+        const [pdfMeta, setPdfMeta] = useState(null);
+        const [isParsingPdf, setIsParsingPdf] = useState(false);
+        const [activeDays, setActiveDays] = useState([1, 2, 3, 4, 5]);
+        const [dailyMinutes, setDailyMinutes] = useState(60);
+        const [durationDays, setDurationDays] = useState(14);
+        const [estimationResult, setEstimationResult] = useState(null);
+        const [manualMilestones, setManualMilestones] = useState(() =>
+          getDefaultMilestones(endGoal?.title || '')
+        );
+        const [newMilestoneTitle, setNewMilestoneTitle] = useState('');
+        const [isEditingActiveMilestones, setIsEditingActiveMilestones] = useState(false);
+
+        useEffect(() => {
+          if (endGoal?.title) setGoalInput(endGoal.title);
+        }, [endGoal?.title]);
+
+        const handleToggleDay = (dayId) => {
+          setActiveDays((prev) => {
+            if (prev.includes(dayId)) {
+              if (prev.length === 1) return prev;
+              return prev.filter((id) => id !== dayId);
+            }
+            return [...prev, dayId];
+          });
+        };
+
+        const handlePdfUpload = async (e) => {
+          const file = e.target.files?.[0];
+          if (!file) return;
+          setIsParsingPdf(true);
+          const extracted = await extractPdfTextFromFile(file);
+          setPdfMeta(extracted);
+          if (extracted.extractedTopics && extracted.extractedTopics.length >= 2) {
+            setManualMilestones(getDefaultMilestones(goalInput, extracted.extractedTopics));
+          }
+          setIsParsingPdf(false);
+        };
+
+        const handleAutoRecommendDuration = () => {
+          const est = estimateOptimalDuration({
+            endGoalTitle: goalInput,
+            pdfText: pdfMeta?.text || '',
+            pdfPageCount: pdfMeta?.pageCount || 0,
+            manualMilestones,
+            activeDays,
+            dailyMinutes,
+          });
+          setDurationDays(est.recommendedDurationDays);
+          setEstimationResult(est);
+        };
+
+        const handleAddManualMilestone = () => {
+          const trimmed = newMilestoneTitle.trim();
+          if (!trimmed) return;
+          setManualMilestones((prev) => [
+            ...prev,
+            { id: `ms-${Date.now()}`, title: trimmed, description: `Fokus pencapaian: ${trimmed}` },
+          ]);
+          setNewMilestoneTitle('');
+        };
+
+        const handleGenerateSchedule = (e) => {
+          e.preventDefault();
+          const generated = generateLocalFallbackRoadmap({
+            endGoalTitle: goalInput.trim() || 'Tujuan Akhir Utama',
+            pdfMeta,
+            manualMilestones,
+            activeDays,
+            dailyMinutes: Number(dailyMinutes) || 60,
+            durationDays: Number(durationDays) || 14,
+            startDateISO: currentDate,
+          });
+          onApplyRoadmap(generated);
+          setIsConfiguring(false);
+          setShowConfirmRegenerate(false);
+        };
+
+        const currentDayNum = Number(roadmap?.currentDay) || 1;
+        const totalDaysNum = Number(roadmap?.durationDays) || 1;
+        const currentDayObj = roadmap?.days?.find((d) => Number(d.dayNumber) === currentDayNum);
+        const nextDayObj = roadmap?.days?.find((d) => Number(d.dayNumber) === currentDayNum + 1);
+
+        return (
+          <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm sm:p-7">
+            <div className="flex flex-col gap-3 border-b border-slate-100 pb-5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-3.5">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 to-sky-500 text-white shadow-sm text-lg">
+                  🗺️
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-lg font-bold text-slate-900 sm:text-xl">
+                      Smart Roadmap, Time &amp; Duration Planner
+                    </h2>
+                    {roadmap && (
+                      <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-bold text-indigo-700 ring-1 ring-indigo-200/70">
+                        Hari ke-{currentDayNum} / {totalDaysNum}
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Ekstraksi PDF (pdfjs-dist), estimasi durasi cerdas, anak tangga (milestones), dan jadwal misi harian
+                  </p>
+                </div>
+              </div>
+
+              {roadmap && !isConfiguring && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {currentDayNum < totalDaysNum && (
+                    <button
+                      type="button"
+                      onClick={onAdvanceDay}
+                      className="rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-indigo-700"
+                    >
+                      ⏩ Maju ke Hari Berikutnya (Hari ke-{currentDayNum + 1})
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmRegenerate(true)}
+                    className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-indigo-50 hover:text-indigo-700"
+                  >
+                    🔄 Setup / Buat Ulang
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {showConfirmRegenerate && (
+              <div className="mt-5 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950">
+                <h3 className="text-xs font-bold uppercase text-amber-900">
+                  ⚠️ Konfirmasi Aman Sebelum Reset / Generate Ulang
+                </h3>
+                <p className="mt-1 text-xs text-amber-800">
+                  Kamu sedang berada di <strong>Hari ke-{currentDayNum} dari {totalDaysNum}</strong>. Membuat ulang jadwal akan mereset urutan hari kembali ke Hari ke-1 (Total XP, Level, dan Daily Strike tetap aman).
+                </p>
+                <div className="mt-3 flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setManualMilestones(roadmap?.milestones || getDefaultMilestones(endGoal?.title));
+                      setIsConfiguring(true);
+                      setShowConfirmRegenerate(false);
+                    }}
+                    className="rounded-lg bg-amber-700 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-amber-800"
+                  >
+                    Ya, Buka Form Setup &amp; Buat Ulang
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmRegenerate(false)}
+                    className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900"
+                  >
+                    Batal
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {roadmap && !isConfiguring && (
+              <div className="mt-5 space-y-6">
+                <div
+                  className={`flex flex-col justify-between gap-4 rounded-xl border p-4 sm:flex-row sm:items-center ${
+                    currentDayObj?.isRestDay
+                      ? 'border-sky-200 bg-sky-50/70 text-sky-950'
+                      : 'border-indigo-100 bg-indigo-50/40 text-slate-900'
+                  }`}
+                >
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-bold uppercase tracking-wider text-indigo-700">
+                        Hari ke-{currentDayNum} dari {totalDaysNum} ({currentDayObj?.dayName})
+                      </span>
+                      {currentDayObj?.isRestDay ? (
+                        <span className="rounded-full bg-sky-100 px-2.5 py-0.5 text-[11px] font-bold text-sky-800">
+                          ☕ Rest / Recovery Day (Streak Aman)
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                          🔥 Hari Belajar Aktif • Target {roadmap.dailyMinutes} Menit
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1 text-sm font-bold text-slate-900">
+                      Fokus Anak Tangga: {currentDayObj?.milestoneTitle}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+                  <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-4 sm:p-5 lg:col-span-7">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                        🪜 Urutan Anak Tangga (Milestones)
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setManualMilestones(roadmap.milestones);
+                          setIsEditingActiveMilestones((p) => !p);
+                        }}
+                        className="text-xs font-semibold text-indigo-600"
+                      >
+                        {isEditingActiveMilestones ? 'Tutup Editor' : 'Edit Milestone Manual'}
+                      </button>
+                    </div>
+
+                    {isEditingActiveMilestones ? (
+                      <div className="mt-3 space-y-2 rounded-xl border border-indigo-100 bg-white p-3">
+                        {manualMilestones.map((m, idx) => (
+                          <div key={m.id || idx} className="flex items-center gap-2">
+                            <span className="text-xs font-bold text-slate-400">#{idx + 1}</span>
+                            <input
+                              type="text"
+                              value={m.title}
+                              onChange={(e) =>
+                                setManualMilestones((prev) =>
+                                  prev.map((item) =>
+                                    item.id === m.id ? { ...item, title: e.target.value } : item
+                                  )
+                                )
+                              }
+                              className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
+                            />
+                          </div>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onUpdateRoadmapMilestones(
+                              distributeMilestonesAcrossDays(manualMilestones, roadmap.durationDays)
+                            );
+                            setIsEditingActiveMilestones(false);
+                          }}
+                          className="mt-2 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white"
+                        >
+                          Simpan Perubahan Milestone
+                        </button>
+                      </div>
+                    ) : (
+                      <ol className="mt-3.5 space-y-2.5">
+                        {roadmap.milestones.map((ms) => {
+                          const isCurrent = currentDayNum >= ms.startDay && currentDayNum <= ms.endDay;
+                          const isPast = currentDayNum > ms.endDay;
+                          return (
+                            <li
+                              key={ms.id}
+                              className={`flex items-start justify-between gap-3 rounded-xl border p-3.5 ${
+                                isCurrent
+                                  ? 'border-indigo-300 bg-white shadow-sm'
+                                  : isPast
+                                  ? 'border-emerald-200 bg-emerald-50/40'
+                                  : 'border-slate-200/70 bg-white/70'
+                              }`}
+                            >
+                              <div>
+                                <p className="text-xs font-bold text-slate-900 sm:text-sm">
+                                  Tahap {ms.order}: {ms.title}
+                                </p>
+                                <p className="mt-0.5 text-xs text-slate-500">{ms.description}</p>
+                              </div>
+                              <span className="shrink-0 rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-700">
+                                Hari {ms.startDay}–{ms.endDay}
+                              </span>
+                            </li>
+                          );
+                        })}
+                      </ol>
+                    )}
+                  </div>
+
+                  <div className="flex flex-col justify-between rounded-xl border border-slate-200/80 bg-slate-50/50 p-4 sm:p-5 lg:col-span-5">
+                    <div>
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                        ⏭️ Pratinjau Jadwal Hari Berikutnya
+                      </h3>
+                      {nextDayObj ? (
+                        <div className="mt-3.5 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-bold text-indigo-700">
+                              Hari ke-{nextDayObj.dayNumber} ({nextDayObj.dayName})
+                            </span>
+                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold">
+                              {nextDayObj.isRestDay ? 'Rest / Recovery Day' : `${nextDayObj.targetMinutes} Menit`}
+                            </span>
+                          </div>
+                          <p className="mt-1.5 text-xs font-semibold text-slate-700">
+                            Tahap: {nextDayObj.milestoneTitle}
+                          </p>
+                          <ul className="mt-3 space-y-1.5 border-t border-slate-100 pt-2">
+                            {nextDayObj.quests.map((q) => (
+                              <li key={q.id} className="flex justify-between gap-2 text-xs text-slate-600">
+                                <span className="truncate">• {q.title}</span>
+                                <span className="shrink-0 font-semibold">
+                                  {q.estimatedMinutes}m • +{q.xp}XP
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      ) : (
+                        <div className="mt-3.5 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs font-bold text-emerald-900">
+                          🎉 Kamu sudah berada di Hari Terakhir (Hari ke-{totalDaysNum})!
+                        </div>
+                      )}
+                    </div>
+
+                    {currentDayNum < totalDaysNum && (
+                      <button
+                        type="button"
+                        onClick={onAdvanceDay}
+                        className="mt-4 w-full rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white hover:bg-indigo-600"
+                      >
+                        ⏩ Maju ke Hari Berikutnya (Hari ke-{currentDayNum + 1} / {totalDaysNum})
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {isConfiguring && (
+              <form onSubmit={handleGenerateSchedule} className="mt-5 space-y-5">
+                <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+                  <div className="space-y-4 lg:col-span-7">
+                    <div>
+                      <label className="block text-xs font-bold uppercase text-slate-700">
+                        1. Tujuan Akhir (End Goal) *
+                      </label>
+                      <input
+                        type="text"
+                        value={goalInput}
+                        onChange={(e) => setGoalInput(e.target.value)}
+                        className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-medium"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold uppercase text-slate-700">
+                        3. Hari Aktif Belajar ({activeDays.length} Hari/Minggu)
+                      </label>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {DAYS_OF_WEEK.map((day) => {
+                          const isSelected = activeDays.includes(day.id);
+                          return (
+                            <button
+                              key={day.id}
+                              type="button"
+                              onClick={() => handleToggleDay(day.id)}
+                              className={`rounded-xl px-3 py-2 text-xs font-bold ${
+                                isSelected
+                                  ? 'bg-indigo-600 text-white'
+                                  : 'border border-slate-200 bg-slate-50 text-slate-500'
+                              }`}
+                            >
+                              {isSelected ? '✓ ' : '○ '}
+                              {day.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="lg:col-span-5">
+                    <label className="block text-xs font-bold uppercase text-slate-700">
+                      2. Upload Silabus / Materi .PDF (pdfjs-dist)
+                    </label>
+                    <label className="mt-1.5 flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-4 text-center hover:border-indigo-400">
+                      <span className="text-xl">📄</span>
+                      <span className="mt-1 text-xs font-bold text-slate-700">
+                        {isParsingPdf
+                          ? 'Mengekstrak teks PDF...'
+                          : pdfMeta
+                          ? `File: ${pdfMeta.fileName}`
+                          : 'Klik untuk Pilih File .PDF'}
+                      </span>
+                      <input
+                        type="file"
+                        accept=".pdf,application/pdf"
+                        onChange={handlePdfUpload}
+                        className="sr-only"
+                      />
+                    </label>
+                    {pdfMeta && (
+                      <div
+                        className={`mt-2 rounded-xl border p-3 text-xs ${
+                          pdfMeta.isEmptyOrMinimal
+                            ? 'border-amber-300 bg-amber-50 text-amber-900'
+                            : 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                        }`}
+                      >
+                        <p className="font-bold">
+                          {pdfMeta.fileName} ({pdfMeta.pageCount} Hal • {pdfMeta.wordCount} Kata)
+                        </p>
+                        {pdfMeta.warningMessage && (
+                          <p className="mt-1 text-[11px]">{pdfMeta.warningMessage}</p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-5 rounded-xl border border-slate-200 bg-slate-50/60 p-4 lg:grid-cols-12">
+                  <div className="lg:col-span-6">
+                    <label className="block text-xs font-bold uppercase text-slate-700">
+                      4. Target Durasi Belajar per Hari: {formatMinutesLabel(dailyMinutes)}
+                    </label>
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      {DAILY_MINUTE_PRESETS.map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setDailyMinutes(preset)}
+                          className={`rounded-xl px-3 py-1.5 text-xs font-bold ${
+                            Number(dailyMinutes) === preset
+                              ? 'bg-indigo-600 text-white'
+                              : 'border border-slate-200 bg-white text-slate-700'
+                          }`}
+                        >
+                          {preset} Menit
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="lg:col-span-6">
+                    <label className="block text-xs font-bold uppercase text-slate-700">
+                      5. Durasi Total Hari (durationDays)
+                    </label>
+                    <div className="mt-2 flex flex-wrap items-center gap-2.5">
+                      <input
+                        type="number"
+                        min={1}
+                        max={90}
+                        value={durationDays}
+                        onChange={(e) => setDurationDays(e.target.value)}
+                        className="w-24 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-sm font-bold"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAutoRecommendDuration}
+                        className="rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-600"
+                      >
+                        ✨ Sarankan Durasi Otomatis
+                      </button>
+                    </div>
+                    {estimationResult && (
+                      <div className="mt-2 rounded-xl border border-indigo-200 bg-indigo-50 p-2.5 text-xs text-indigo-950">
+                        <p className="font-bold">
+                          💡 Disarankan: {estimationResult.recommendedDurationDays} Hari ({estimationResult.requiredActiveDays} Hari Aktif + {estimationResult.estimatedRestDays} Rest Day)
+                        </p>
+                        <p className="mt-0.5 text-[11px]">{estimationResult.rationale}</p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-white p-4">
+                  <h3 className="text-xs font-bold uppercase text-slate-700">
+                    6. Daftar Anak Tangga / Milestones (Bisa Diedit &amp; Ditambah Manual)
+                  </h3>
+                  <div className="mt-2.5 space-y-2">
+                    {manualMilestones.map((ms, idx) => (
+                      <div key={ms.id || idx} className="flex items-center gap-2">
+                        <span className="text-xs font-bold text-indigo-600">#{idx + 1}</span>
+                        <input
+                          type="text"
+                          value={ms.title}
+                          onChange={(e) =>
+                            setManualMilestones((prev) =>
+                              prev.map((m) => (m.id === ms.id ? { ...m, title: e.target.value } : m))
+                            )
+                          }
+                          className="flex-1 rounded-xl border border-slate-300 px-3 py-1.5 text-xs"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  <div className="mt-2.5 flex gap-2">
+                    <input
+                      type="text"
+                      value={newMilestoneTitle}
+                      onChange={(e) => setNewMilestoneTitle(e.target.value)}
+                      placeholder="Ketik judul anak tangga baru..."
+                      className="flex-1 rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddManualMilestone}
+                      className="rounded-xl border border-slate-200 bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-700"
+                    >
+                      + Tambah Tahap
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-2">
+                  {roadmap && (
+                    <button
+                      type="button"
+                      onClick={() => setIsConfiguring(false)}
+                      className="rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-semibold"
+                    >
+                      Batal
+                    </button>
+                  )}
+                  <button
+                    type="submit"
+                    className="rounded-xl bg-indigo-600 px-5 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-indigo-700"
+                  >
+                    🚀 Generate Jadwal (One-Shot)
+                  </button>
+                </div>
+              </form>
+            )}
+          </section>
+        );
+      }
+
+      function DailyQuestsSection({
+        quests,
+        onToggleQuest,
+        onDeleteQuest,
+        hasStrikeToday,
+        roadmap = null,
+        onAdvanceDay = null,
+      }) {
         const completedCount = quests.filter((q) => q.completed).length;
         const totalCount = quests.length;
         const totalEarnedToday = quests
           .filter((q) => q.completed)
           .reduce((acc, q) => acc + Number(q.xp || 0), 0);
         const totalAvailableXp = quests.reduce((acc, q) => acc + Number(q.xp || 0), 0);
+        const totalEstimatedMinutes = quests.reduce(
+          (acc, q) => acc + Number(q.estimatedMinutes || 0),
+          0
+        );
+
+        const currentDayNum = Number(roadmap?.currentDay) || null;
+        const totalDaysNum = Number(roadmap?.durationDays) || null;
+        const currentRoadmapDay =
+          roadmap && Array.isArray(roadmap.days)
+            ? roadmap.days.find((d) => Number(d.dayNumber) === currentDayNum)
+            : null;
+        const isRestDay = Boolean(currentRoadmapDay?.isRestDay);
 
         return (
           <section className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm sm:p-7">
             <div className="flex flex-col gap-3 border-b border-slate-100 pb-5 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <div className="flex items-center gap-2.5">
+                <div className="flex flex-wrap items-center gap-2.5">
                   <h2 className="text-lg font-bold text-slate-900 sm:text-xl">Daily Quests</h2>
+                  {roadmap && (
+                    <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-bold text-indigo-700">
+                      Roadmap Hari ke-{currentDayNum} / {totalDaysNum}
+                    </span>
+                  )}
+                  {isRestDay && (
+                    <span className="rounded-full bg-sky-100 px-2.5 py-0.5 text-xs font-bold text-sky-800">
+                      ☕ Rest / Recovery Day
+                    </span>
+                  )}
                   <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
                     {completedCount} / {totalCount} Selesai
                   </span>
                 </div>
                 <p className="mt-1 text-xs text-slate-500">
-                  Centang misi yang telah diselesaikan untuk meraih XP dan menjaga Daily Strike.
+                  {currentRoadmapDay
+                    ? `Fokus Hari ke-${currentDayNum} (${currentRoadmapDay.dayName}): ${currentRoadmapDay.milestoneTitle}`
+                    : 'Centang misi yang telah diselesaikan untuk meraih XP dan menjaga Daily Strike.'}
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {!hasStrikeToday && totalCount > 0 && (
-                  <span className="inline-flex items-center gap-1.5 rounded-xl bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 ring-1 ring-amber-200/80">
-                    ✨ Misi pertama hari ini = +1 Daily Strike
+                {totalEstimatedMinutes > 0 && (
+                  <span className="rounded-xl bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-700">
+                    ⏱️ Total: {totalEstimatedMinutes} Menit
                   </span>
                 )}
-                <div className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-50/80 px-3 py-1.5 text-xs font-semibold text-indigo-700 ring-1 ring-indigo-100">
+                <div className="rounded-xl bg-indigo-50/80 px-3 py-1.5 text-xs font-semibold text-indigo-700">
                   🏅 XP Hari Ini: {totalEarnedToday} / {totalAvailableXp} XP
                 </div>
               </div>
             </div>
 
-            {quests.length === 0 ? (
-              <div className="my-8 rounded-xl border border-dashed border-slate-200 bg-slate-50/50 p-8 text-center">
-                <p className="text-sm font-medium text-slate-600">Belum ada misi harian di daftar ini.</p>
-                <p className="mt-1 text-xs text-slate-500">
-                  Gunakan form pada panel Dev / Testing Controls di bawah untuk menambahkan misi baru.
-                </p>
-              </div>
-            ) : (
-              <ul className="mt-5 space-y-3">
-                {quests.map((quest) => (
-                  <li
-                    key={quest.id}
-                    className={`group flex items-center justify-between gap-3 rounded-xl border p-4 transition-all duration-200 ${
-                      quest.completed
-                        ? 'border-emerald-200/90 bg-emerald-50/40'
-                        : 'border-slate-200/90 bg-white hover:border-indigo-200 hover:bg-slate-50/60'
-                    }`}
+            {isRestDay && (
+              <div className="mt-5 flex flex-col justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50/80 p-4 text-sky-950 sm:flex-row sm:items-center">
+                <div>
+                  <p className="text-xs font-bold sm:text-sm">
+                    ☕ Hari Istirahat (Rest / Recovery Day) — Daily Strike Kamu Aman!
+                  </p>
+                  <p className="mt-0.5 text-xs text-sky-800">
+                    Kamu boleh mengambil misi ringan opsional di bawah untuk tambahan XP, atau langsung lanjut ke hari berikutnya tanpa merugikan streak.
+                  </p>
+                </div>
+                {onAdvanceDay && currentDayNum < totalDaysNum && (
+                  <button
+                    type="button"
+                    onClick={onAdvanceDay}
+                    className="shrink-0 rounded-xl bg-sky-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-sky-800"
                   >
-                    <label className="flex flex-1 cursor-pointer items-start gap-3.5 select-none">
-                      <input
-                        type="checkbox"
-                        checked={quest.completed}
-                        onChange={() => onToggleQuest(quest.id)}
-                        className="mt-1 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-                      />
-                      <div className="flex-1">
-                        <p
-                          className={`text-sm font-semibold leading-snug sm:text-base ${
-                            quest.completed ? 'text-slate-500 line-through' : 'text-slate-900'
-                          }`}
-                        >
-                          {quest.title}
-                        </p>
-                        <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                          {quest.category && (
-                            <span className="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
-                              {quest.category}
-                            </span>
-                          )}
-                          {quest.completed && (
-                            <span className="text-[11px] font-semibold text-emerald-700">
-                              ✓ Selesai (+{quest.xp} XP diperoleh)
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </label>
+                    ⏩ Lanjut ke Hari ke-{currentDayNum + 1}
+                  </button>
+                )}
+              </div>
+            )}
 
-                    <div className="flex shrink-0 items-center gap-2">
-                      <span
-                        className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-bold ${
-                          quest.completed
-                            ? 'bg-emerald-100/80 text-emerald-800'
-                            : 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-100'
+            <ul className="mt-5 space-y-3">
+              {quests.map((quest) => (
+                <li
+                  key={quest.id}
+                  className={`flex items-center justify-between gap-3 rounded-xl border p-4 ${
+                    quest.completed
+                      ? 'border-emerald-200 bg-emerald-50/40'
+                      : 'border-slate-200 bg-white hover:border-indigo-200'
+                  }`}
+                >
+                  <label className="flex flex-1 cursor-pointer items-start gap-3.5 select-none">
+                    <input
+                      type="checkbox"
+                      checked={quest.completed}
+                      onChange={() => onToggleQuest(quest.id)}
+                      className="mt-1 h-4 w-4 rounded border-slate-300 text-indigo-600"
+                    />
+                    <div className="flex-1">
+                      <p
+                        className={`text-sm font-semibold sm:text-base ${
+                          quest.completed ? 'text-slate-500 line-through' : 'text-slate-900'
                         }`}
                       >
-                        ⚡ +{quest.xp} XP
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteQuest(quest.id)}
-                        title="Hapus misi ini"
-                        className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                      >
-                        🗑️
-                      </button>
+                        {quest.title}
+                      </p>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                        {quest.category && (
+                          <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+                            {quest.category}
+                          </span>
+                        )}
+                        {quest.estimatedMinutes && (
+                          <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
+                            ⏱️ {quest.estimatedMinutes} Menit
+                          </span>
+                        )}
+                        {quest.isOptional && (
+                          <span className="rounded-md bg-sky-100 px-2 py-0.5 text-[11px] font-semibold text-sky-800">
+                            Opsional (Rest Day)
+                          </span>
+                        )}
+                      </div>
                     </div>
-                  </li>
-                ))}
-              </ul>
-            )}
+                  </label>
+
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span className="rounded-xl bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-700">
+                      ⚡ +{quest.xp} XP
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteQuest(quest.id)}
+                      className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                    >
+                      🗑️
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
           </section>
         );
       }
@@ -779,170 +1801,139 @@
       function DevTestingControls({ currentDate, onAddQuest, onSimulateNextDay, onResetAllData }) {
         const [title, setTitle] = useState('');
         const [xp, setXp] = useState(35);
+        const [estimatedMinutes, setEstimatedMinutes] = useState(30);
         const [category, setCategory] = useState('Custom');
-        const [formError, setFormError] = useState('');
+        const [confirmReset, setConfirmReset] = useState(false);
 
         const handleSubmit = (e) => {
           e.preventDefault();
-          const cleanTitle = title.trim();
-          const numericXp = Number(xp);
-          if (!cleanTitle) {
-            setFormError('Nama misi wajib diisi.');
-            return;
-          }
-          if (!numericXp || numericXp <= 0 || numericXp > 1000) {
-            setFormError('Bobot XP harus antara 1 hingga 1000.');
-            return;
-          }
-          onAddQuest({ title: cleanTitle, xp: numericXp, category });
+          if (!title.trim()) return;
+          onAddQuest({
+            title: title.trim(),
+            xp: Number(xp) || 35,
+            estimatedMinutes: Number(estimatedMinutes) || 30,
+            category,
+          });
           setTitle('');
-          setFormError('');
         };
 
         return (
           <aside className="rounded-2xl border border-dashed border-slate-300 bg-slate-100/75 p-6 shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 pb-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-4">
               <div className="flex items-center gap-2.5">
                 <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-800 text-white">
                   🛠️
                 </div>
                 <div>
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-sm font-bold uppercase tracking-wider text-slate-800">
-                      Dev / Testing Controls
-                    </h2>
-                    <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-900">
-                      MVP Stage 1 Sandbox
-                    </span>
-                  </div>
+                  <h2 className="text-sm font-bold uppercase tracking-wider text-slate-800">
+                    Dev / Testing Controls
+                  </h2>
                   <p className="text-xs text-slate-500">
-                    Panel simulasi untuk menguji penambahan misi manual, kenaikan Level, dan logika Daily Strike
+                    Panel simulasi untuk menguji penambahan misi manual, pergantian hari, dan logika Daily Strike
                   </p>
                 </div>
               </div>
-
-              <div className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-sm">
-                <span>📅 Tanggal Simulasi Aktif:</span>
-                <strong className="text-indigo-700">{formatDisplayDate(currentDate)}</strong>
+              <div className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700">
+                📅 Tanggal Simulasi Aktif: <strong className="text-indigo-700">{formatDisplayDate(currentDate)}</strong>
               </div>
             </div>
 
             <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-12">
-              <form onSubmit={handleSubmit} className="rounded-xl border border-slate-200/90 bg-white p-4 shadow-sm sm:p-5 lg:col-span-7">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                  ➕ Tambah Misi Manual Sementara
-                </h3>
-
-                <div className="mt-3.5 space-y-3.5">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">Nama Misi Harian</label>
+              <form onSubmit={handleSubmit} className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 lg:col-span-7">
+                <h3 className="text-xs font-bold uppercase text-slate-700">➕ Tambah Misi Manual Sementara</h3>
+                <div className="mt-3 space-y-3">
+                  <input
+                    type="text"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    placeholder="Contoh: Selesaikan 2 Modul React & Tailwind"
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm"
+                  />
+                  <div className="grid grid-cols-3 gap-2">
                     <input
-                      type="text"
-                      value={title}
-                      onChange={(e) => {
-                        setTitle(e.target.value);
-                        if (formError) setFormError('');
-                      }}
-                      placeholder="Contoh: Selesaikan 2 Modul React & Tailwind"
-                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500"
+                      type="number"
+                      value={xp}
+                      onChange={(e) => setXp(e.target.value)}
+                      placeholder="XP"
+                      className="rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold"
                     />
+                    <input
+                      type="number"
+                      value={estimatedMinutes}
+                      onChange={(e) => setEstimatedMinutes(e.target.value)}
+                      placeholder="Menit"
+                      className="rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold"
+                    />
+                    <select
+                      value={category}
+                      onChange={(e) => setCategory(e.target.value)}
+                      className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                    >
+                      <option value="Custom">Custom</option>
+                      <option value="Intelligence">Intelligence</option>
+                      <option value="Vitality">Vitality</option>
+                      <option value="Wisdom">Wisdom</option>
+                      <option value="Discipline">Discipline</option>
+                    </select>
                   </div>
-
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700">Bobot XP</label>
-                      <div className="mt-1 flex items-center gap-2">
-                        <input
-                          type="number"
-                          min={1}
-                          max={1000}
-                          value={xp}
-                          onChange={(e) => setXp(e.target.value)}
-                          className="w-24 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900 outline-none focus:border-indigo-500"
-                        />
-                        <div className="flex flex-wrap gap-1">
-                          {[25, 50, 100].map((preset) => (
-                            <button
-                              key={preset}
-                              type="button"
-                              onClick={() => setXp(preset)}
-                              className={`rounded-lg px-2 py-1 text-xs font-semibold ${
-                                Number(xp) === preset
-                                  ? 'bg-indigo-600 text-white'
-                                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                              }`}
-                            >
-                              +{preset}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700">Kategori Atribut</label>
-                      <select
-                        value={category}
-                        onChange={(e) => setCategory(e.target.value)}
-                        className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-indigo-500"
-                      >
-                        <option value="Custom">Custom</option>
-                        <option value="Intelligence">Intelligence</option>
-                        <option value="Vitality">Vitality</option>
-                        <option value="Wisdom">Wisdom</option>
-                        <option value="Discipline">Discipline</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  {formError && <p className="text-xs font-semibold text-rose-600">{formError}</p>}
-
                   <button
                     type="submit"
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-600 sm:w-auto"
+                    className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-600"
                   >
                     ➕ Tambah Misi ke Daftar
                   </button>
                 </div>
               </form>
 
-              <div className="flex flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 shadow-sm sm:p-5 lg:col-span-5">
-                <div>
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                    ⏩ Simulasi Waktu & Pengujian Streak
-                  </h3>
-                  <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-                    Majukan tanggal untuk mereset status centang misi harian dan menguji apakah{' '}
-                    <strong>Daily Strike</strong> bertambah atau ter-reset ke <strong>0</strong>.
-                  </p>
-
-                  <div className="mt-4 space-y-2.5">
-                    <button
-                      type="button"
-                      onClick={() => onSimulateNextDay(1)}
-                      className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-indigo-700"
-                    >
-                      ⏩ Simulasi Hari Berikutnya (+1 Hari)
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => onSimulateNextDay(2)}
-                      className="flex w-full items-center justify-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100"
-                    >
-                      ⏭️ Simulasi Terlewat &gt;1 Hari (+2 Hari Tanpa Aktivitas)
-                    </button>
-                  </div>
+              <div className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4 sm:p-5 lg:col-span-5">
+                <div className="space-y-2.5">
+                  <h3 className="text-xs font-bold uppercase text-slate-700">⏩ Simulasi Waktu &amp; Streak</h3>
+                  <button
+                    type="button"
+                    onClick={() => onSimulateNextDay(1)}
+                    className="w-full rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-indigo-700"
+                  >
+                    ⏩ Simulasi Hari Berikutnya (+1 Hari)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSimulateNextDay(2)}
+                    className="w-full rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-900"
+                  >
+                    ⏭️ Simulasi Terlewat &gt;1 Hari (+2 Hari Tanpa Aktivitas)
+                  </button>
                 </div>
 
                 <div className="mt-4 border-t border-slate-100 pt-3">
-                  <button
-                    type="button"
-                    onClick={onResetAllData}
-                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
-                  >
-                    🔄 Reset Semua Data localStorage ke Default
-                  </button>
+                  {!confirmReset ? (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmReset(true)}
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-rose-50 hover:text-rose-700"
+                    >
+                      🔄 Reset Semua Data localStorage ke Default
+                    </button>
+                  ) : (
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onResetAllData();
+                          setConfirmReset(false);
+                        }}
+                        className="flex-1 rounded-lg bg-rose-600 py-1.5 text-xs font-bold text-white"
+                      >
+                        Ya, Reset
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmReset(false)}
+                        className="flex-1 rounded-lg border border-slate-200 py-1.5 text-xs font-semibold"
+                      >
+                        Batal
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -960,7 +1951,7 @@
 
         useEffect(() => {
           if (!banner) return;
-          const timer = setTimeout(() => setBanner(null), 4500);
+          const timer = setTimeout(() => setBanner(null), 5000);
           return () => clearTimeout(timer);
         }, [banner]);
 
@@ -979,17 +1970,28 @@
           });
         }, []);
 
+        const handleApplyRoadmap = useCallback((newRoadmap) => {
+          setGameState((prev) => applyRoadmapToState(prev, newRoadmap));
+          setBanner({
+            tone: 'emerald',
+            title: `Smart Roadmap (${newRoadmap.durationDays} Hari) Berhasil Dibuat!`,
+            message: `${newRoadmap.generatorMessage} Dimulai dari Hari ke-1.`,
+          });
+        }, []);
+
+        const handleUpdateRoadmapMilestones = useCallback((updatedMilestones) => {
+          setGameState((prev) =>
+            prev.roadmap ? { ...prev, roadmap: { ...prev.roadmap, milestones: updatedMilestones } } : prev
+          );
+        }, []);
+
         const handleToggleQuest = useCallback((questId) => {
           setGameState((prev) => {
             const { nextState, event } = toggleQuestCompletion(prev, questId);
             if (event?.type === 'QUEST_COMPLETED') {
               const parts = [`+${event.xpGained} XP dari "${event.questTitle}".`];
-              if (event.strikeIncremented) {
-                parts.push(`Daily Strike bertambah menjadi ${event.newStrike} hari!`);
-              }
-              if (event.leveledUp) {
-                parts.push(`Selamat! Kamu naik ke Level ${event.newLevel}!`);
-              }
+              if (event.strikeIncremented) parts.push(`Daily Strike: ${event.newStrike} hari!`);
+              if (event.leveledUp) parts.push(`Level Up ke Level ${event.newLevel}!`);
               setBanner({
                 tone: event.leveledUp ? 'violet' : event.strikeIncremented ? 'amber' : 'emerald',
                 title: event.leveledUp
@@ -999,32 +2001,22 @@
                   : 'Misi Selesai!',
                 message: parts.join(' '),
               });
-            } else if (event?.type === 'QUEST_UNCHECKED') {
-              setBanner({
-                tone: 'slate',
-                title: 'Status Misi Dibatalkan',
-                message: `-${event.xpLost} XP dikurangi karena centang "${event.questTitle}" dibatalkan.`,
-              });
             }
             return nextState;
           });
         }, []);
 
-        const handleAddQuest = useCallback(({ title, xp, category }) => {
+        const handleAddQuest = useCallback(({ title, xp, estimatedMinutes, category }) => {
           const newQuest = {
             id: `quest-${Date.now()}`,
             title,
             xp: Number(xp),
+            estimatedMinutes: Number(estimatedMinutes) || 30,
             category: category || 'Custom',
             completed: false,
             completedAt: null,
           };
           setGameState((prev) => ({ ...prev, quests: [...prev.quests, newQuest] }));
-          setBanner({
-            tone: 'indigo',
-            title: 'Misi Baru Ditambahkan',
-            message: `"${title}" (+${xp} XP) berhasil ditambahkan ke daftar misi harian.`,
-          });
         }, []);
 
         const handleDeleteQuest = useCallback((questId) => {
@@ -1036,21 +2028,27 @@
 
         const handleSimulateNextDay = useCallback((daysToAdvance = 1) => {
           setGameState((prev) => {
-            const { nextState, streakReset, previousStreak } = advanceToNextDay(prev, daysToAdvance);
+            const { nextState, streakReset, previousStreak, protectedByRestDay } = advanceToNextDay(
+              prev,
+              daysToAdvance
+            );
             if (streakReset) {
               setBanner({
                 tone: 'rose',
                 title: 'Daily Strike Reset ke 0!',
-                message: `Melewati lebih dari 1 hari tanpa menyelesaikan misi (streak sebelumnya: ${previousStreak} hari).`,
+                message: `Melewati lebih dari 1 hari aktif tanpa aktivitas (streak sebelumnya: ${previousStreak} hari).`,
+              });
+            } else if (protectedByRestDay) {
+              setBanner({
+                tone: 'emerald',
+                title: `Lanjut dari Rest Day ke ${formatDisplayDate(nextState.currentDate)}`,
+                message: `Daily Strike kamu (${nextState.dailyStrike} hari) tetap aman tanpa penalti!`,
               });
             } else {
               setBanner({
                 tone: 'indigo',
                 title: `Berpindah ke ${formatDisplayDate(nextState.currentDate)}`,
-                message:
-                  nextState.dailyStrike > 0
-                    ? `Semua misi harian telah di-reset. Selesaikan minimal 1 misi hari ini untuk melanjutkan streak ${nextState.dailyStrike} harimu!`
-                    : 'Hari baru dimulai. Selesaikan misi pertamamu hari ini untuk mendapatkan +1 Daily Strike!',
+                message: 'Misi hari ini telah dimuat dari localStorage (0 pemanggilan API).',
               });
             }
             return nextState;
@@ -1059,11 +2057,6 @@
 
         const handleResetAllData = useCallback(() => {
           setGameState(getInitialState());
-          setBanner({
-            tone: 'slate',
-            title: 'Data Berhasil Di-reset',
-            message: 'Seluruh progres di localStorage telah dikembalikan ke kondisi awal MVP.',
-          });
         }, []);
 
         return (
@@ -1079,12 +2072,12 @@
                       <h1 className="text-base font-extrabold tracking-tight text-slate-900 sm:text-lg">
                         Game of Life
                       </h1>
-                      <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-indigo-700 ring-1 ring-indigo-200/60">
-                        MVP Tahap 1
+                      <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-indigo-700">
+                        Smart Roadmap Planner
                       </span>
                     </div>
                     <p className="text-xs text-slate-500">
-                      Personal Gamification Dashboard • LocalStorage Persistence
+                      Personal Gamification &amp; Adaptive Study Planner • LocalStorage Persistence
                     </p>
                   </div>
                 </div>
@@ -1104,19 +2097,7 @@
 
             <main className="mx-auto w-full max-w-5xl flex-1 space-y-6 px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
               {banner && (
-                <div
-                  className={`flex items-start justify-between gap-3 rounded-2xl border p-4 shadow-sm ${
-                    banner.tone === 'violet'
-                      ? 'border-violet-200 bg-violet-50 text-violet-950'
-                      : banner.tone === 'amber'
-                      ? 'border-amber-200 bg-amber-50 text-amber-950'
-                      : banner.tone === 'emerald'
-                      ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
-                      : banner.tone === 'rose'
-                      ? 'border-rose-200 bg-rose-50 text-rose-950'
-                      : 'border-indigo-200 bg-indigo-50/80 text-indigo-950'
-                  }`}
-                >
+                <div className="flex items-start justify-between gap-3 rounded-2xl border border-indigo-200 bg-indigo-50 p-4 shadow-sm">
                   <div>
                     <p className="text-xs font-bold sm:text-sm">{banner.title}</p>
                     <p className="mt-0.5 text-xs opacity-90">{banner.message}</p>
@@ -1124,7 +2105,7 @@
                   <button
                     type="button"
                     onClick={() => setBanner(null)}
-                    className="rounded-lg px-2 py-1 text-xs font-semibold opacity-70 hover:opacity-100"
+                    className="rounded-lg px-2 py-1 text-xs font-semibold"
                   >
                     Tutup
                   </button>
@@ -1139,11 +2120,21 @@
                 lastStrikeDate={gameState.lastStrikeDate}
                 currentDate={gameState.currentDate}
               />
+              <SmartRoadmapPlanner
+                endGoal={gameState.endGoal}
+                currentDate={gameState.currentDate}
+                roadmap={gameState.roadmap}
+                onApplyRoadmap={handleApplyRoadmap}
+                onAdvanceDay={() => handleSimulateNextDay(1)}
+                onUpdateRoadmapMilestones={handleUpdateRoadmapMilestones}
+              />
               <DailyQuestsSection
                 quests={gameState.quests}
                 onToggleQuest={handleToggleQuest}
                 onDeleteQuest={handleDeleteQuest}
                 hasStrikeToday={hasStrikeToday}
+                roadmap={gameState.roadmap}
+                onAdvanceDay={() => handleSimulateNextDay(1)}
               />
               <DevTestingControls
                 currentDate={gameState.currentDate}
@@ -1154,7 +2145,7 @@
             </main>
 
             <footer className="border-t border-slate-200/70 bg-white py-4 text-center text-xs text-slate-400">
-              Game of Life MVP Tahap 1 • React + Tailwind CSS • Disimpan otomatis di browser (localStorage)
+              Game of Life • Smart Roadmap, Time &amp; Duration Planner • React + Tailwind CSS • LocalStorage Persistence
             </footer>
           </div>
         );

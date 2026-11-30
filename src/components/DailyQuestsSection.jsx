@@ -1,5 +1,15 @@
 import React from 'react';
-import { CheckSquare, Square, Zap, Trash2, Sparkles, Award } from 'lucide-react';
+import {
+  CheckSquare,
+  Square,
+  Zap,
+  Trash2,
+  Sparkles,
+  Award,
+  Clock,
+  Coffee,
+  FastForward,
+} from 'lucide-react';
 
 const CATEGORY_STYLES = {
   Intelligence: 'bg-indigo-50 text-indigo-700 ring-indigo-200/60',
@@ -14,13 +24,30 @@ export default function DailyQuestsSection({
   onToggleQuest,
   onDeleteQuest,
   hasStrikeToday,
+  roadmap = null,
+  onAdvanceDay = null,
 }) {
   const completedCount = quests.filter((q) => q.completed).length;
   const totalCount = quests.length;
   const totalEarnedToday = quests
     .filter((q) => q.completed)
     .reduce((acc, q) => acc + Number(q.xp || 0), 0);
-  const totalAvailableXp = quests.reduce((acc, q) => acc + Number(q.xp || 0), 0);
+  const totalAvailableXp = quests.reduce(
+    (acc, q) => acc + Number(q.xp || 0),
+    0
+  );
+  const totalEstimatedMinutes = quests.reduce(
+    (acc, q) => acc + Number(q.estimatedMinutes || 0),
+    0
+  );
+
+  const currentDayNum = Number(roadmap?.currentDay) || null;
+  const totalDaysNum = Number(roadmap?.durationDays) || null;
+  const currentRoadmapDay =
+    roadmap && Array.isArray(roadmap.days)
+      ? roadmap.days.find((d) => Number(d.dayNumber) === currentDayNum)
+      : null;
+  const isRestDay = Boolean(currentRoadmapDay?.isRestDay);
 
   return (
     <section
@@ -30,21 +57,40 @@ export default function DailyQuestsSection({
       {/* Header */}
       <div className="flex flex-col gap-3 border-b border-slate-100 pb-5 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <h2 className="text-lg font-bold text-slate-900 sm:text-xl">
               Daily Quests
             </h2>
+            {roadmap && (
+              <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-bold text-indigo-700 ring-1 ring-indigo-200/60">
+                Roadmap Hari ke-{currentDayNum} / {totalDaysNum}
+              </span>
+            )}
+            {isRestDay && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2.5 py-0.5 text-xs font-bold text-sky-800">
+                <Coffee className="h-3 w-3" />
+                Rest / Recovery Day
+              </span>
+            )}
             <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
               {completedCount} / {totalCount} Selesai
             </span>
           </div>
           <p className="mt-1 text-xs text-slate-500">
-            Centang misi yang telah diselesaikan untuk meraih XP dan menjaga Daily Strike.
+            {currentRoadmapDay
+              ? `Fokus Hari ke-${currentDayNum} (${currentRoadmapDay.dayName}): ${currentRoadmapDay.milestoneTitle}`
+              : 'Centang misi yang telah diselesaikan untuk meraih XP dan menjaga Daily Strike.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {!hasStrikeToday && totalCount > 0 && (
+          {totalEstimatedMinutes > 0 && (
+            <span className="inline-flex items-center gap-1.5 rounded-xl bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-700">
+              <Clock className="h-3.5 w-3.5 text-slate-500" />
+              Total: {totalEstimatedMinutes} Menit
+            </span>
+          )}
+          {!hasStrikeToday && totalCount > 0 && !isRestDay && (
             <span className="inline-flex items-center gap-1.5 rounded-xl bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 ring-1 ring-amber-200/80">
               <Sparkles className="h-3.5 w-3.5 text-amber-600" />
               Misi pertama hari ini = +1 Daily Strike
@@ -57,6 +103,34 @@ export default function DailyQuestsSection({
         </div>
       </div>
 
+      {/* Rest / Recovery Day Banner when currentDay falls on non-active study day */}
+      {isRestDay && (
+        <div className="mt-5 flex flex-col justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50/80 p-4 text-sky-950 sm:flex-row sm:items-center">
+          <div className="flex items-start gap-3">
+            <Coffee className="mt-0.5 h-5 w-5 shrink-0 text-sky-600" />
+            <div>
+              <p className="text-xs font-bold sm:text-sm">
+                Hari Istirahat (Rest / Recovery Day) — Daily Strike Kamu Aman!
+              </p>
+              <p className="mt-0.5 text-xs text-sky-800">
+                Hari ini tidak termasuk jadwal belajar aktifmu. Kamu boleh mengambil misi ringan opsional di bawah untuk tambahan XP, atau langsung lanjut ke hari berikutnya tanpa merugikan streak.
+              </p>
+            </div>
+          </div>
+
+          {onAdvanceDay && currentDayNum < totalDaysNum && (
+            <button
+              type="button"
+              onClick={onAdvanceDay}
+              className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-xl bg-sky-700 px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-sky-800 sm:self-center"
+            >
+              <FastForward className="h-3.5 w-3.5" />
+              Lanjut ke Hari ke-{currentDayNum + 1}
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Quests List */}
       {quests.length === 0 ? (
         <div className="my-8 rounded-xl border border-dashed border-slate-200 bg-slate-50/50 p-8 text-center">
@@ -64,7 +138,7 @@ export default function DailyQuestsSection({
             Belum ada misi harian di daftar ini.
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            Gunakan form pada panel Dev / Testing Controls untuk menambahkan misi baru.
+            Gunakan Smart Roadmap Planner di atas atau form Dev / Testing Controls untuk menambahkan misi.
           </p>
         </div>
       ) : (
@@ -80,6 +154,8 @@ export default function DailyQuestsSection({
                 className={`group flex items-center justify-between gap-3 rounded-xl border p-4 transition-all duration-200 ${
                   quest.completed
                     ? 'border-emerald-200/90 bg-emerald-50/40'
+                    : quest.isOptional
+                    ? 'border-sky-200/90 bg-sky-50/30 hover:border-sky-300'
                     : 'border-slate-200/90 bg-white hover:border-indigo-200 hover:bg-slate-50/60'
                 }`}
               >
@@ -124,6 +200,17 @@ export default function DailyQuestsSection({
                           className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset ${badgeStyle}`}
                         >
                           {quest.category}
+                        </span>
+                      )}
+                      {quest.estimatedMinutes && (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
+                          <Clock className="h-3 w-3 text-slate-500" />
+                          {quest.estimatedMinutes} Menit
+                        </span>
+                      )}
+                      {quest.isOptional && (
+                        <span className="inline-flex items-center rounded-md bg-sky-100 px-2 py-0.5 text-[11px] font-semibold text-sky-800">
+                          Opsional (Rest Day)
                         </span>
                       )}
                       {quest.completed && (

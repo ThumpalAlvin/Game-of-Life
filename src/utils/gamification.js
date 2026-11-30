@@ -1,6 +1,6 @@
 /**
- * Gamification & Persistence Utilities for "Game of Life" MVP Stage 1
- * Separates XP, Level, Daily Strike (Streak), Date Simulation, and localStorage logic.
+ * Gamification, Roadmap Sync & Persistence Utilities for "Game of Life"
+ * Separates XP, Level, Daily Strike (Streak), Rest Day protection, Roadmap Day Sync, and localStorage logic.
  */
 
 export const STORAGE_KEY = 'game_of_life_mvp_v1';
@@ -54,9 +54,9 @@ export function addDaysISO(dateStr, daysToAdd = 1) {
 
 /**
  * Calculates the exact calendar day difference between two 'YYYY-MM-DD' dates (dateB - dateA).
- * @param {string|null} dateA YYYY-MM-DD (earlier date, e.g. lastStrikeDate)
- * @param {string|null} dateB YYYY-MM-DD (later date, e.g. currentDate)
- * @returns {number|null} Number of days between dateA and dateB
+ * @param {string|null} dateA YYYY-MM-DD
+ * @param {string|null} dateB YYYY-MM-DD
+ * @returns {number|null}
  */
 export function getDayDifference(dateA, dateB) {
   if (!dateA || !dateB) return null;
@@ -69,8 +69,7 @@ export function getDayDifference(dateA, dateB) {
 }
 
 /**
- * Calculates player level based on total XP.
- * Every 100 XP increases the level by 1 (0-99 XP = Level 1, 100-199 XP = Level 2, etc.).
+ * Calculates player level based on total XP (every 100 XP = +1 Level).
  * @param {number} totalXp
  * @returns {number}
  */
@@ -82,14 +81,6 @@ export function calculateLevel(totalXp) {
 /**
  * Calculates detailed XP progress metrics for the current level.
  * @param {number} totalXp
- * @returns {{
- *   level: number,
- *   totalXp: number,
- *   currentLevelXp: number,
- *   xpForNextLevel: number,
- *   xpRemainingForNextLevel: number,
- *   progressPercentage: number
- * }}
  */
 export function calculateXpStats(totalXp) {
   const safeXp = Math.max(0, Number(totalXp) || 0);
@@ -97,7 +88,10 @@ export function calculateXpStats(totalXp) {
   const currentLevelXp = safeXp % XP_PER_LEVEL;
   const xpForNextLevel = XP_PER_LEVEL;
   const xpRemainingForNextLevel = XP_PER_LEVEL - currentLevelXp;
-  const progressPercentage = Math.min(100, Math.round((currentLevelXp / XP_PER_LEVEL) * 100));
+  const progressPercentage = Math.min(
+    100,
+    Math.round((currentLevelXp / XP_PER_LEVEL) * 100)
+  );
 
   return {
     level,
@@ -122,24 +116,17 @@ export function hasEarnedStrikeToday(lastStrikeDate, currentDate) {
 
 /**
  * Evaluates and normalizes streak state for a given currentDate.
- * If more than 1 calendar day has elapsed since lastStrikeDate (diff > 1),
+ * If more than 1 calendar day has elapsed since effectiveLastStrikeDate (diff > 1),
  * the streak is broken and resets to 0.
- *
- * @param {{
- *   dailyStrike: number,
- *   lastStrikeDate: string | null,
- *   currentDate: string
- * }} params
- * @returns {{
- *   dailyStrike: number,
- *   hasStrikeToday: boolean,
- *   isStreakBroken: boolean,
- *   daysSinceLastStrike: number | null
- * }}
  */
-export function evaluateStreakStatus({ dailyStrike, lastStrikeDate, currentDate }) {
+export function evaluateStreakStatus({
+  dailyStrike,
+  lastStrikeDate,
+  restProtectedDate = null,
+  currentDate,
+}) {
   const safeStreak = Math.max(0, Number(dailyStrike) || 0);
-  if (!lastStrikeDate) {
+  if (!lastStrikeDate && !restProtectedDate) {
     return {
       dailyStrike: 0,
       hasStrikeToday: false,
@@ -148,10 +135,8 @@ export function evaluateStreakStatus({ dailyStrike, lastStrikeDate, currentDate 
     };
   }
 
-  const diff = getDayDifference(lastStrikeDate, currentDate);
-
-  // Same day: strike already earned today
-  if (diff === 0) {
+  const earnedToday = lastStrikeDate === currentDate;
+  if (earnedToday) {
     return {
       dailyStrike: safeStreak,
       hasStrikeToday: true,
@@ -160,17 +145,24 @@ export function evaluateStreakStatus({ dailyStrike, lastStrikeDate, currentDate 
     };
   }
 
-  // Next consecutive day: streak is still alive, waiting for today's first completed quest
-  if (diff === 1) {
+  // Use restProtectedDate if it is more recent than lastStrikeDate to bridge Rest Days without penalty
+  const anchorDate =
+    restProtectedDate &&
+    (!lastStrikeDate || getDayDifference(lastStrikeDate, restProtectedDate) > 0)
+      ? restProtectedDate
+      : lastStrikeDate;
+
+  const diff = getDayDifference(anchorDate, currentDate);
+
+  if (diff === 0 || diff === 1) {
     return {
       dailyStrike: safeStreak,
       hasStrikeToday: false,
       isStreakBroken: false,
-      daysSinceLastStrike: 1,
+      daysSinceLastStrike: diff,
     };
   }
 
-  // Missed more than 1 day (or invalid past date): streak resets to 0
   return {
     dailyStrike: 0,
     hasStrikeToday: false,
@@ -180,23 +172,28 @@ export function evaluateStreakStatus({ dailyStrike, lastStrikeDate, currentDate 
 }
 
 /**
+ * Synchronizes the updated quests list back into state.roadmap.days for the currentDay if a roadmap is active.
+ */
+function syncQuestsToRoadmap(roadmap, quests) {
+  if (!roadmap || !Array.isArray(roadmap.days)) return roadmap;
+  const currentDayNum = Number(roadmap.currentDay) || 1;
+
+  const updatedDays = roadmap.days.map((dayObj) => {
+    if (Number(dayObj.dayNumber) !== currentDayNum) return dayObj;
+    return {
+      ...dayObj,
+      quests,
+    };
+  });
+
+  return {
+    ...roadmap,
+    days: updatedDays,
+  };
+}
+
+/**
  * Computes the updated gamification state when a quest is toggled (completed or uncompleted).
- *
- * Rules:
- * 1. Checking an incomplete quest:
- *    - Adds quest.xp to totalXp
- *    - Updates level automatically
- *    - If this is the FIRST quest completed today:
- *      - If previous streak was broken (diff > 1), resets base streak to 0 first, then +1 => 1
- *      - If consecutive day (diff === 1) or starting fresh, increments dailyStrike by +1
- *      - Sets lastStrikeDate = currentDate
- * 2. Unchecking a completed quest (undo support):
- *    - Subtracts quest.xp from totalXp (min 0)
- *    - If no completed quests remain today, reverts today's strike increment cleanly
- *
- * @param {object} state Current application state
- * @param {string} questId ID of the quest being toggled
- * @returns {{ nextState: object, event: object | null }}
  */
 export function toggleQuestCompletion(state, questId) {
   const targetQuest = state.quests.find((q) => q.id === questId);
@@ -218,15 +215,17 @@ export function toggleQuestCompletion(state, questId) {
       : q
   );
 
+  const updatedRoadmap = syncQuestsToRoadmap(state.roadmap, updatedQuests);
+
   if (isCompleting) {
     const newTotalXp = state.totalXp + Number(targetQuest.xp || 0);
     const nextXpStats = calculateXpStats(newTotalXp);
     const leveledUp = nextXpStats.level > prevXpStats.level;
 
-    // Evaluate current streak validity before applying today's strike
     const streakEval = evaluateStreakStatus({
       dailyStrike: state.dailyStrike,
       lastStrikeDate: state.lastStrikeDate,
+      restProtectedDate: state.restProtectedDate,
       currentDate,
     });
 
@@ -237,9 +236,10 @@ export function toggleQuestCompletion(state, questId) {
     let strikeIncremented = false;
 
     if (!streakEval.hasStrikeToday) {
-      // Save snapshot before today's first completion so accidental uncheck can revert accurately
       nextPreTodayStrike = streakEval.dailyStrike;
-      nextPreTodayStrikeDate = streakEval.isStreakBroken ? null : state.lastStrikeDate;
+      nextPreTodayStrikeDate = streakEval.isStreakBroken
+        ? null
+        : state.lastStrikeDate;
 
       nextDailyStrike = streakEval.dailyStrike + 1;
       nextLastStrikeDate = currentDate;
@@ -254,6 +254,7 @@ export function toggleQuestCompletion(state, questId) {
       preTodayStrike: nextPreTodayStrike,
       preTodayStrikeDate: nextPreTodayStrikeDate,
       quests: updatedQuests,
+      roadmap: updatedRoadmap,
     };
 
     return {
@@ -269,16 +270,17 @@ export function toggleQuestCompletion(state, questId) {
       },
     };
   } else {
-    // Undo completion
     const newTotalXp = Math.max(0, state.totalXp - Number(targetQuest.xp || 0));
     const remainingCompletedToday = updatedQuests.some((q) => q.completed);
 
     let nextDailyStrike = state.dailyStrike;
     let nextLastStrikeDate = state.lastStrikeDate;
 
-    // If the user unchecked the only quest completed today, revert today's strike bonus
     if (!remainingCompletedToday && state.lastStrikeDate === currentDate) {
-      nextDailyStrike = Math.max(0, state.preTodayStrike ?? state.dailyStrike - 1);
+      nextDailyStrike = Math.max(
+        0,
+        state.preTodayStrike ?? state.dailyStrike - 1
+      );
       nextLastStrikeDate = state.preTodayStrikeDate ?? null;
     }
 
@@ -288,6 +290,7 @@ export function toggleQuestCompletion(state, questId) {
       dailyStrike: nextDailyStrike,
       lastStrikeDate: nextLastStrikeDate,
       quests: updatedQuests,
+      roadmap: updatedRoadmap,
     };
 
     return {
@@ -303,45 +306,118 @@ export function toggleQuestCompletion(state, questId) {
 
 /**
  * Advances the application state to the next calendar day (or by N days).
- * Resets all daily quests' completed flags to false and evaluates whether
- * the Daily Strike is preserved (if yesterday had a strike) or reset to 0
- * (if a full day passed without any completed quest).
- *
- * @param {object} state Current application state
- * @param {number} [daysToAdvance=1] Number of days to advance (default 1)
- * @returns {{ nextState: object, streakReset: boolean, previousStreak: number }}
+ * If a Smart Roadmap is active and daysToAdvance === 1, also advances roadmap.currentDay
+ * up to roadmap.durationDays and loads that day's quests without calling any API.
+ * If the day being left was a Rest / Recovery Day, protects the user's streak from penalty.
  */
 export function advanceToNextDay(state, daysToAdvance = 1) {
   const nextDate = addDaysISO(state.currentDate, daysToAdvance);
   const previousStreak = state.dailyStrike;
 
+  // Check if current day is a Rest / Recovery Day in an active roadmap
+  const activeRoadmap = state.roadmap;
+  const currentRoadmapDayObj =
+    activeRoadmap && Array.isArray(activeRoadmap.days)
+      ? activeRoadmap.days.find(
+          (d) => Number(d.dayNumber) === Number(activeRoadmap.currentDay)
+        )
+      : null;
+
+  const isLeavingRestDay = Boolean(currentRoadmapDayObj?.isRestDay);
+
+  // If leaving a Rest Day while holding an active streak, bridge restProtectedDate so the user isn't penalized
+  let nextRestProtectedDate = state.restProtectedDate || null;
+  if (isLeavingRestDay && daysToAdvance === 1 && state.dailyStrike > 0) {
+    const currentStreakEval = evaluateStreakStatus({
+      dailyStrike: state.dailyStrike,
+      lastStrikeDate: state.lastStrikeDate,
+      restProtectedDate: state.restProtectedDate,
+      currentDate: state.currentDate,
+    });
+    if (!currentStreakEval.isStreakBroken) {
+      nextRestProtectedDate = state.currentDate;
+    }
+  }
+
   const streakEval = evaluateStreakStatus({
     dailyStrike: state.dailyStrike,
     lastStrikeDate: state.lastStrikeDate,
+    restProtectedDate: nextRestProtectedDate,
     currentDate: nextDate,
   });
 
-  const resetQuests = state.quests.map((q) => ({
+  let nextRoadmap = activeRoadmap;
+  let nextQuests = state.quests.map((q) => ({
     ...q,
     completed: false,
     completedAt: null,
   }));
 
+  if (
+    activeRoadmap &&
+    Array.isArray(activeRoadmap.days) &&
+    activeRoadmap.currentDay < activeRoadmap.durationDays
+  ) {
+    const nextDayNum = Math.min(
+      activeRoadmap.durationDays,
+      Number(activeRoadmap.currentDay) + daysToAdvance
+    );
+    const targetDayObj = activeRoadmap.days.find(
+      (d) => Number(d.dayNumber) === nextDayNum
+    );
+
+    if (targetDayObj) {
+      nextQuests = targetDayObj.quests.map((q) => ({ ...q }));
+      nextRoadmap = {
+        ...activeRoadmap,
+        currentDay: nextDayNum,
+      };
+    }
+  }
+
   const nextState = {
     ...state,
     currentDate: nextDate,
     dailyStrike: streakEval.dailyStrike,
-    // If streak was broken (>1 day without activity), clear lastStrikeDate so UI clearly reflects 0 streak
     lastStrikeDate: streakEval.isStreakBroken ? null : state.lastStrikeDate,
+    restProtectedDate: streakEval.isStreakBroken ? null : nextRestProtectedDate,
     preTodayStrike: streakEval.dailyStrike,
     preTodayStrikeDate: streakEval.isStreakBroken ? null : state.lastStrikeDate,
-    quests: resetQuests,
+    quests: nextQuests,
+    roadmap: nextRoadmap,
   };
 
   return {
     nextState,
     streakReset: streakEval.isStreakBroken,
     previousStreak,
+    protectedByRestDay: isLeavingRestDay && !streakEval.isStreakBroken && state.dailyStrike > 0,
+  };
+}
+
+/**
+ * Applies a newly generated Smart Roadmap into the application state,
+ * setting currentDay = 1 and populating the main Dashboard quests with Day 1's quests.
+ */
+export function applyRoadmapToState(state, roadmap) {
+  if (!roadmap || !Array.isArray(roadmap.days) || roadmap.days.length === 0) {
+    return state;
+  }
+
+  const day1 = roadmap.days[0];
+  return {
+    ...state,
+    currentDate: day1.dateISO || state.currentDate,
+    endGoal: {
+      ...state.endGoal,
+      title: roadmap.endGoalTitle || state.endGoal.title,
+      updatedAt: day1.dateISO || state.currentDate,
+    },
+    quests: day1.quests.map((q) => ({ ...q })),
+    roadmap: {
+      ...roadmap,
+      currentDay: 1,
+    },
   };
 }
 
@@ -360,13 +436,16 @@ export function getInitialState() {
     totalXp: 40,
     dailyStrike: 0,
     lastStrikeDate: null,
+    restProtectedDate: null,
     preTodayStrike: 0,
     preTodayStrikeDate: null,
     currentDate: today,
+    roadmap: null,
     quests: [
       {
         id: 'quest-1',
         title: 'Deep Work Coding / Belajar Arsitektur Sistem (60 Menit)',
+        estimatedMinutes: 60,
         xp: 50,
         category: 'Intelligence',
         completed: false,
@@ -375,6 +454,7 @@ export function getInitialState() {
       {
         id: 'quest-2',
         title: 'Olahraga / Latihan Fisik Ringan (30 Menit)',
+        estimatedMinutes: 30,
         xp: 30,
         category: 'Vitality',
         completed: false,
@@ -383,6 +463,7 @@ export function getInitialState() {
       {
         id: 'quest-3',
         title: 'Membaca Buku / Dokumentasi Teknis (15 Halaman)',
+        estimatedMinutes: 25,
         xp: 25,
         category: 'Wisdom',
         completed: false,
@@ -391,6 +472,7 @@ export function getInitialState() {
       {
         id: 'quest-4',
         title: 'Review Progres Harian & Rencana Esok Hari',
+        estimatedMinutes: 15,
         xp: 20,
         category: 'Discipline',
         completed: false,
@@ -402,7 +484,6 @@ export function getInitialState() {
 
 /**
  * Loads state from localStorage safely and normalizes streak status for the saved/active date.
- * @returns {object}
  */
 export function loadStateFromStorage() {
   try {
@@ -415,12 +496,14 @@ export function loadStateFromStorage() {
 
     const currentDate = parsed.currentDate || fallback.currentDate;
     const lastStrikeDate = parsed.lastStrikeDate || null;
-    const rawStreak = typeof parsed.dailyStrike === 'number' ? parsed.dailyStrike : 0;
+    const restProtectedDate = parsed.restProtectedDate || null;
+    const rawStreak =
+      typeof parsed.dailyStrike === 'number' ? parsed.dailyStrike : 0;
 
-    // Evaluate if streak is still valid on the active date
     const streakEval = evaluateStreakStatus({
       dailyStrike: rawStreak,
       lastStrikeDate,
+      restProtectedDate,
       currentDate,
     });
 
@@ -432,7 +515,8 @@ export function loadStateFromStorage() {
           ? {
               title: parsed.endGoal,
               category: 'Tujuan Utama',
-              targetNote: 'Fokus konsisten setiap hari untuk mencapai Tujuan Akhir.',
+              targetNote:
+                'Fokus konsisten setiap hari untuk mencapai Tujuan Akhir.',
               updatedAt: currentDate,
             }
           : {
@@ -442,7 +526,9 @@ export function loadStateFromStorage() {
       totalXp: Math.max(0, Number(parsed.totalXp) || 0),
       dailyStrike: streakEval.dailyStrike,
       lastStrikeDate: streakEval.isStreakBroken ? null : lastStrikeDate,
+      restProtectedDate: streakEval.isStreakBroken ? null : restProtectedDate,
       currentDate,
+      roadmap: parsed.roadmap || null,
       quests: Array.isArray(parsed.quests) ? parsed.quests : fallback.quests,
     };
   } catch (err) {
@@ -453,7 +539,6 @@ export function loadStateFromStorage() {
 
 /**
  * Saves state to localStorage safely.
- * @param {object} state
  */
 export function saveStateToStorage(state) {
   try {
