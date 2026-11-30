@@ -1,13 +1,9 @@
 # Game of Life — AI Roadmap Planner, Expandable Quests & Good Habits
 
-Aplikasi **Personal Gamification, Good Habits Builder & Expandable AI Roadmap Planner (Game of Life)** yang telah dioptimalkan khusus untuk:
-- **Smartphone Android: Poco X6 Pro** (Layar 20:9 AMOLED, *Thumb-Friendly Bottom Navigation Bar*, *Safe-Area HyperOS*, & *Fullscreen Standalone PWA*)
-- **Tablet Android: Xiaomi Pad 8** (Layar 3:2 / 16:10, *Split-Cockpit 2-Column Landscape Mode*, *Touch-Friendly Checklists*, & *Expandable Hierarchy*)
-- **Laptop / Desktop**
-
+Aplikasi **Personal Gamification, Good Habits Builder & Expandable AI Roadmap Planner (Game of Life)** yang telah dioptimalkan 
 ---
 
-## Cara Install di Poco X6 Pro & Xiaomi Pad 8
+## Cara Install
 
 ### Cara 1: Install Langsung sebagai Aplikasi Android (PWA Fullscreen via Chrome) ⭐ *(Paling Praktis)*
 1. Buka **Google Chrome** di **Poco X6 Pro** atau **Xiaomi Pad 8** kamu, lalu kunjungi:
