@@ -1,0 +1,9 @@
+{
+  "appId": "com.thumpalalvin.gameoflife",
+  "appName": "Game of Life",
+  "webDir": "docs",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https"
+  }
+}

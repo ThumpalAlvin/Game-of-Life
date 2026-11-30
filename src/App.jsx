@@ -11,6 +11,11 @@ import {
   Key,
   X,
   RotateCcw,
+  Smartphone,
+  Download,
+  Copy,
+  Upload,
+  Columns,
 } from 'lucide-react';
 import EndGoalCard from './components/EndGoalCard';
 import PlayerStatsSection from './components/PlayerStatsSection';
@@ -41,6 +46,12 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('dashboard'); // 'dashboard' | 'roadmap' | 'habits'
   const [banner, setBanner] = useState(null);
 
+  // Xiaomi Pad 8 Tablet Landscape Split-View Toggle (2 columns vs 1 column on lg/tablet screens)
+  const [tabletSplitView, setTabletSplitView] = useState(true);
+
+  // Android PWA Install Prompt (Chrome on Poco X6 Pro & Xiaomi Pad 8)
+  const [deferredInstallPrompt, setDeferredInstallPrompt] = useState(null);
+
   // Gemini API Key Pop-up Modal State
   const [showApiKeyModal, setShowApiKeyModal] = useState(false);
   const [apiKeyInfo, setApiKeyInfo] = useState(() => getConfiguredApiKey());
@@ -49,12 +60,26 @@ export default function App() {
       ? getConfiguredApiKey().apiKey
       : ''
   );
+
+  // Cross-Device Sync Modal (Poco X6 Pro <-> Xiaomi Pad 8 <-> Laptop)
+  const [showSyncModal, setShowSyncModal] = useState(false);
+  const [syncImportText, setSyncImportText] = useState('');
   const [showConfirmResetModal, setShowConfirmResetModal] = useState(false);
 
   // Sync every state update to localStorage
   useEffect(() => {
     saveStateToStorage(gameState);
   }, [gameState]);
+
+  // Listen for Android Chrome PWA beforeinstallprompt event
+  useEffect(() => {
+    const handler = (e) => {
+      e.preventDefault();
+      setDeferredInstallPrompt(e);
+    };
+    window.addEventListener('beforeinstallprompt', handler);
+    return () => window.removeEventListener('beforeinstallprompt', handler);
+  }, []);
 
   // Auto-dismiss feedback banner after 5 seconds
   useEffect(() => {
@@ -68,6 +93,82 @@ export default function App() {
     gameState.lastStrikeDate,
     gameState.currentDate
   );
+
+  const handleInstallPwa = async () => {
+    if (!deferredInstallPrompt) return;
+    deferredInstallPrompt.prompt();
+    const { outcome } = await deferredInstallPrompt.userChoice;
+    if (outcome === 'accepted') {
+      setDeferredInstallPrompt(null);
+      setBanner({
+        tone: 'emerald',
+        title: 'Aplikasi Sedang Diinstal!',
+        message: 'Game of Life telah ditambahkan ke layar utama perangkatmu.',
+      });
+    }
+  };
+
+  // Cross-Device Sync Handlers (Poco X6 Pro <-> Xiaomi Pad 8)
+  const handleCopySyncCode = async () => {
+    try {
+      const payload = JSON.stringify(gameState);
+      await navigator.clipboard.writeText(payload);
+      setBanner({
+        tone: 'emerald',
+        title: 'Kode Sinkronisasi Disalin!',
+        message: 'Kirim kode ini (misal lewat WhatsApp/Telegram Saved Messages) lalu tempel di Poco X6 Pro atau Xiaomi Pad 8 kamu.',
+      });
+    } catch (err) {
+      setBanner({
+        tone: 'rose',
+        title: 'Gagal Menyalin Otomatis',
+        message: 'Gunakan tombol Download File Backup (.json) di bawah.',
+      });
+    }
+  };
+
+  const handleDownloadBackupFile = () => {
+    const payload = JSON.stringify(gameState, null, 2);
+    const blob = new Blob([payload], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `game-of-life-backup-${gameState.currentDate}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportSyncData = (rawJsonString) => {
+    try {
+      const parsed = JSON.parse(rawJsonString);
+      if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.quests)) {
+        throw new Error('Format data tidak valid.');
+      }
+      saveStateToStorage(parsed);
+      const reloaded = loadStateFromStorage();
+      setGameState(reloaded);
+      setSyncImportText('');
+      setShowSyncModal(false);
+      setBanner({
+        tone: 'emerald',
+        title: 'Data Berhasil Disinkronkan!',
+        message: `Progres Level ${calculateXpStats(reloaded.totalXp).level} (${reloaded.totalXp} XP) & Roadmap berhasil dimuat di perangkat ini.`,
+      });
+    } catch (err) {
+      setBanner({
+        tone: 'rose',
+        title: 'Gagal Mengimpor Data',
+        message: 'Pastikan kode JSON atau file backup yang dimasukkan benar dan utuh.',
+      });
+    }
+  };
+
+  const handleUploadBackupFile = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    handleImportSyncData(text);
+  };
 
   const handleSaveApiKeyModal = (e) => {
     e.preventDefault();
@@ -175,7 +276,6 @@ export default function App() {
     });
   }, []);
 
-  // Toggle individual micro-step inside a quest (0 tokens, saved to localStorage)
   const handleToggleQuestStep = useCallback(
     (questId, stepId, dayNumber = null) => {
       setGameState((prev) => toggleQuestStep(prev, questId, stepId, dayNumber));
@@ -227,7 +327,6 @@ export default function App() {
     }));
   }, []);
 
-  // Good Habits Handlers
   const handleToggleHabit = useCallback((habitId) => {
     setGameState((prev) => {
       const { nextState, event } = toggleHabitCompletion(prev, habitId);
@@ -366,31 +465,32 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
-      {/* Clean Top Navbar */}
+      {/* Top Navbar: Optimized for Poco X6 Pro (Compact Header) & Xiaomi Pad 8 (Full Tab Bar) */}
       <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-900 text-white shadow-sm">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3.5 py-3 sm:px-6 lg:px-8">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-white shadow-sm sm:h-10 sm:w-10">
               <Gamepad2 className="h-5 w-5" />
             </div>
             <div>
-              <h1 className="text-base font-extrabold tracking-tight text-slate-900 sm:text-lg">
+              <h1 className="text-sm font-extrabold tracking-tight text-slate-900 sm:text-lg">
                 Game of Life
               </h1>
-              <p className="hidden text-[11px] text-slate-500 sm:block">
+              <p className="text-[10px] text-slate-500 sm:text-[11px]">
                 {formatDisplayDate(gameState.currentDate)}
               </p>
             </div>
           </div>
 
+          {/* Center Navigation Tabs (Visible on Xiaomi Pad 8 Tablet & Laptop, hidden on Poco X6 Pro where Bottom Bar is used) */}
           <nav
-            aria-label="Main Navigation"
-            className="flex items-center gap-1 rounded-xl bg-slate-100 p-1"
+            aria-label="Tablet and Desktop Navigation"
+            className="hidden items-center gap-1 rounded-xl bg-slate-100 p-1 md:flex"
           >
             <button
               type="button"
               onClick={() => setActiveTab('dashboard')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition ${
                 activeTab === 'dashboard'
                   ? 'bg-white text-indigo-700 shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
@@ -403,7 +503,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setActiveTab('roadmap')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition ${
                 activeTab === 'roadmap'
                   ? 'bg-white text-indigo-700 shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
@@ -421,7 +521,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setActiveTab('habits')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold transition ${
                 activeTab === 'habits'
                   ? 'bg-white text-emerald-700 shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
@@ -432,11 +532,47 @@ export default function App() {
             </button>
           </nav>
 
-          <div className="flex items-center gap-2">
+          {/* Right Quick Actions: Install PWA, Sync Poco/Pad, AI Key & Player Level */}
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            {deferredInstallPrompt && (
+              <button
+                type="button"
+                onClick={handleInstallPwa}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-2.5 py-1.5 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700"
+                title="Install aplikasi di Poco X6 Pro / Xiaomi Pad 8"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Install App</span>
+              </button>
+            )}
+
+            {/* Xiaomi Pad 8 Split-View Toggle (Visible on large tablet landscape) */}
+            {activeTab === 'dashboard' && (
+              <button
+                type="button"
+                onClick={() => setTabletSplitView((prev) => !prev)}
+                className="hidden items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 lg:inline-flex"
+                title="Ubah tampilan 2 Kolom (Xiaomi Pad 8 Landscape) atau 1 Kolom"
+              >
+                <Columns className="h-3.5 w-3.5 text-indigo-600" />
+                <span>{tabletSplitView ? 'Mode 2 Kolom' : 'Mode 1 Kolom'}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowSyncModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700"
+              title="Sinkronisasi data antara Poco X6 Pro & Xiaomi Pad 8"
+            >
+              <Smartphone className="h-3.5 w-3.5 text-indigo-600" />
+              <span className="hidden sm:inline">Sync</span>
+            </button>
+
             <button
               type="button"
               onClick={() => setShowApiKeyModal(true)}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition ${
                 apiKeyInfo.source !== 'none'
                   ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
                   : 'border-slate-200 bg-white text-slate-700 hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700'
@@ -449,14 +585,109 @@ export default function App() {
               </span>
             </button>
 
-            <div className="flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm">
-              <span>Lv. {xpStats.level}</span>
+            <div className="flex items-center gap-1 rounded-xl bg-indigo-600 px-2.5 py-1.5 text-xs font-bold text-white shadow-sm sm:gap-1.5 sm:px-3">
+              <span>Lv.{xpStats.level}</span>
               <span className="text-indigo-200">•</span>
-              <span>{xpStats.totalXp} XP</span>
+              <span>{xpStats.totalXp}XP</span>
             </div>
           </div>
         </div>
       </header>
+
+      {/* Pop-up Modal: Sinkronisasi Data Antar-Perangkat (Poco X6 Pro <-> Xiaomi Pad 8) */}
+      {showSyncModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
+                  <Smartphone className="h-4 w-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Sinkronisasi &amp; Backup Data (Poco X6 Pro &harr; Xiaomi Pad 8)
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Pindahkan seluruh progres XP, Streak, Kebiasaan &amp; Roadmap antar perangkat
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSyncModal(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-4">
+              {/* Export Section */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                <p className="text-xs font-bold text-slate-800">
+                  1. Kirim Data dari Perangkat Ini (Export)
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  Salin Kode Sync lalu kirim lewat chat (WhatsApp/Telegram) ke perangkat satunya, atau unduh sebagai file `.json`.
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCopySyncCode}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-indigo-700"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    Salin Kode Sync ke Clipboard
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDownloadBackupFile}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Download File Backup (.json)
+                  </button>
+                </div>
+              </div>
+
+              {/* Import Section */}
+              <div className="rounded-xl border border-slate-200 bg-white p-4">
+                <p className="text-xs font-bold text-slate-800">
+                  2. Terima Data di Perangkat Ini (Import)
+                </p>
+                <textarea
+                  rows={3}
+                  value={syncImportText}
+                  onChange={(e) => setSyncImportText(e.target.value)}
+                  placeholder="Tempel (Paste) Kode Sync JSON dari perangkat lain di sini..."
+                  className="mt-2 w-full rounded-xl border border-slate-300 bg-slate-50 p-2.5 text-xs text-slate-900 outline-none focus:border-indigo-500 focus:bg-white"
+                />
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100">
+                    <Upload className="h-3.5 w-3.5 text-indigo-600" />
+                    <span>Pilih File .json</span>
+                    <input
+                      type="file"
+                      accept=".json,application/json"
+                      onChange={handleUploadBackupFile}
+                      className="sr-only"
+                    />
+                  </label>
+
+                  <button
+                    type="button"
+                    disabled={!syncImportText.trim()}
+                    onClick={() => handleImportSyncData(syncImportText.trim())}
+                    className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
+                  >
+                    Muat &amp; Sinkronkan Data
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Pop-up Modal: Gemini API Key Configuration */}
       {showApiKeyModal && (
@@ -472,7 +703,7 @@ export default function App() {
                     Pengaturan Gemini API Key
                   </h3>
                   <p className="text-[11px] text-slate-500">
-                    Disimpan aman hanya di localStorage browser kamu
+                    Disimpan aman hanya di localStorage perangkat ini
                   </p>
                 </div>
               </div>
@@ -537,8 +768,8 @@ export default function App() {
         </div>
       )}
 
-      {/* Main Content */}
-      <main className="mx-auto w-full max-w-5xl flex-1 space-y-6 px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+      {/* Main Content: Responsive container for Poco X6 Pro (pb-24 for bottom bar) & Xiaomi Pad 8 (max-w-6xl) */}
+      <main className="mx-auto w-full max-w-6xl flex-1 space-y-5 px-3.5 pt-5 pb-24 sm:space-y-6 sm:px-6 sm:py-7 md:pb-10 lg:px-8">
         {banner && (
           <div
             role="status"
@@ -640,27 +871,40 @@ export default function App() {
               </div>
             </div>
 
-            <DailyQuestsSection
-              quests={gameState.quests}
-              onToggleQuest={handleToggleQuest}
-              onToggleQuestStep={handleToggleQuestStep}
-              onAddQuest={handleAddQuest}
-              onDeleteQuest={handleDeleteQuest}
-              hasStrikeToday={hasStrikeToday}
-              roadmap={gameState.roadmap}
-              onAdvanceDay={() => handleAdvanceNextDay(1)}
-              onOpenRoadmapTab={() => setActiveTab('roadmap')}
-            />
+            {/* Adaptive Grid: On Xiaomi Pad 8 Landscape (lg+ when tabletSplitView=true), Daily Quests & Good Habits sit side-by-side */}
+            <div
+              className={
+                tabletSplitView
+                  ? 'grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start'
+                  : 'space-y-6'
+              }
+            >
+              <div className={tabletSplitView ? 'lg:col-span-7' : ''}>
+                <DailyQuestsSection
+                  quests={gameState.quests}
+                  onToggleQuest={handleToggleQuest}
+                  onToggleQuestStep={handleToggleQuestStep}
+                  onAddQuest={handleAddQuest}
+                  onDeleteQuest={handleDeleteQuest}
+                  hasStrikeToday={hasStrikeToday}
+                  roadmap={gameState.roadmap}
+                  onAdvanceDay={() => handleAdvanceNextDay(1)}
+                  onOpenRoadmapTab={() => setActiveTab('roadmap')}
+                />
+              </div>
 
-            <GoodHabitsSection
-              habits={gameState.habits}
-              endGoalTitle={gameState.endGoal?.title}
-              onToggleHabit={handleToggleHabit}
-              onAddHabit={handleAddHabit}
-              onAddMultipleHabits={handleAddMultipleHabits}
-              onDeleteHabit={handleDeleteHabit}
-              onOpenApiKeyModal={() => setShowApiKeyModal(true)}
-            />
+              <div className={tabletSplitView ? 'lg:col-span-5' : ''}>
+                <GoodHabitsSection
+                  habits={gameState.habits}
+                  endGoalTitle={gameState.endGoal?.title}
+                  onToggleHabit={handleToggleHabit}
+                  onAddHabit={handleAddHabit}
+                  onAddMultipleHabits={handleAddMultipleHabits}
+                  onDeleteHabit={handleDeleteHabit}
+                  onOpenApiKeyModal={() => setShowApiKeyModal(true)}
+                />
+              </div>
+            </div>
           </>
         )}
 
@@ -693,10 +937,69 @@ export default function App() {
         )}
       </main>
 
-      <footer className="border-t border-slate-200/70 bg-white py-4">
-        <div className="mx-auto flex max-w-5xl flex-col items-center justify-between gap-2 px-4 text-xs text-slate-400 sm:flex-row sm:px-6 lg:px-8">
+      {/* POCO X6 PRO MOBILE BOTTOM NAVIGATION BAR (Thumb-Friendly One-Handed Navigation) */}
+      <nav
+        aria-label="Mobile Bottom Navigation"
+        className="safe-bottom-nav fixed inset-x-0 bottom-0 z-40 flex items-center justify-around border-t border-slate-200/90 bg-white/95 px-2 pt-1.5 backdrop-blur-md md:hidden"
+      >
+        <button
+          type="button"
+          onClick={() => setActiveTab('dashboard')}
+          className={`flex flex-1 flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-bold transition ${
+            activeTab === 'dashboard'
+              ? 'text-indigo-600'
+              : 'text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <LayoutDashboard className="h-5 w-5" />
+          <span>Dashboard</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('roadmap')}
+          className={`relative flex flex-1 flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-bold transition ${
+            activeTab === 'roadmap'
+              ? 'text-indigo-600'
+              : 'text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <Map className="h-5 w-5" />
+          <span>Roadmap</span>
+          {activeRoadmap && (
+            <span className="absolute top-1 right-4 rounded-full bg-indigo-600 px-1.5 text-[9px] font-extrabold text-white">
+              H{activeRoadmap.currentDay}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('habits')}
+          className={`flex flex-1 flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-bold transition ${
+            activeTab === 'habits'
+              ? 'text-emerald-600'
+              : 'text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <HeartHandshake className="h-5 w-5" />
+          <span>Kebiasaan</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setShowSyncModal(true)}
+          className="flex flex-1 flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-bold text-slate-500 transition hover:text-indigo-600"
+        >
+          <Smartphone className="h-5 w-5" />
+          <span>Sync Device</span>
+        </button>
+      </nav>
+
+      <footer className="hidden border-t border-slate-200/70 bg-white py-4 md:block">
+        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-2 px-4 text-xs text-slate-400 sm:flex-row sm:px-6 lg:px-8">
           <span>
-            Game of Life • Personal Gamification, Good Habits &amp; Expandable AI Roadmap Planner
+            Game of Life • Dioptimalkan untuk Poco X6 Pro, Xiaomi Pad 8 &amp; Desktop
           </span>
           {!showConfirmResetModal ? (
             <button

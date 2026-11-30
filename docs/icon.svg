@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4f46e5" />
+      <stop offset="50%" stop-color="#6366f1" />
+      <stop offset="100%" stop-color="#0ea5e9" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <rect x="44" y="44" width="424" height="424" rx="88" fill="#0f172a" fill-opacity="0.18" />
+  <!-- Trophy / Level Up Emblem -->
+  <path d="M176 144h160v56c0 44.2-35.8 80-80 80s-80-35.8-80-80v-56z" fill="#ffffff" />
+  <path d="M144 160h32v40c0 17.7-14.3 32-32 32s-32-14.3-32-32v-8c0-17.7 14.3-32 32-32zm192 0h32c17.7 0 32 14.3 32 32v8c0 17.7-14.3 32-32 32s-32-14.3-32-32v-40z" fill="#e0e7ff" />
+  <rect x="236" y="280" width="40" height="56" rx="8" fill="#ffffff" />
+  <rect x="176" y="336" width="160" height="36" rx="18" fill="#ffffff" />
+  <!-- Star Accent -->
+  <polygon points="256,166 266,188 290,191 272,207 277,231 256,219 235,231 240,207 222,191 246,188" fill="#f59e0b" />
+</svg>
