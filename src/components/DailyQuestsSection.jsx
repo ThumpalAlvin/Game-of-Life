@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   CheckSquare,
   Square,
@@ -9,6 +9,10 @@ import {
   Clock,
   Coffee,
   FastForward,
+  Plus,
+  Target,
+  X,
+  Map,
 } from 'lucide-react';
 
 const CATEGORY_STYLES = {
@@ -16,17 +20,27 @@ const CATEGORY_STYLES = {
   Vitality: 'bg-emerald-50 text-emerald-700 ring-emerald-200/60',
   Wisdom: 'bg-sky-50 text-sky-700 ring-sky-200/60',
   Discipline: 'bg-violet-50 text-violet-700 ring-violet-200/60',
-  Custom: 'bg-amber-50 text-amber-700 ring-amber-200/60',
+  Mindfulness: 'bg-amber-50 text-amber-700 ring-amber-200/60',
+  Custom: 'bg-slate-100 text-slate-700 ring-slate-200/60',
 };
 
 export default function DailyQuestsSection({
   quests,
   onToggleQuest,
+  onAddQuest,
   onDeleteQuest,
   hasStrikeToday,
   roadmap = null,
   onAdvanceDay = null,
+  onOpenRoadmapTab = null,
 }) {
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [title, setTitle] = useState('');
+  const [measurableTarget, setMeasurableTarget] = useState('');
+  const [xp, setXp] = useState(30);
+  const [estimatedMinutes, setEstimatedMinutes] = useState(30);
+  const [category, setCategory] = useState('Intelligence');
+
   const completedCount = quests.filter((q) => q.completed).length;
   const totalCount = quests.length;
   const totalEarnedToday = quests
@@ -49,6 +63,23 @@ export default function DailyQuestsSection({
       : null;
   const isRestDay = Boolean(currentRoadmapDay?.isRestDay);
 
+  const handleCreateQuest = (e) => {
+    e.preventDefault();
+    if (!title.trim()) return;
+    onAddQuest({
+      title: title.trim(),
+      measurableTarget:
+        measurableTarget.trim() ||
+        `Target Terukur: Selesaikan dalam ${estimatedMinutes || 30} menit fokus penuh.`,
+      xp: Math.max(5, Number(xp) || 30),
+      estimatedMinutes: Math.max(5, Number(estimatedMinutes) || 30),
+      category,
+    });
+    setTitle('');
+    setMeasurableTarget('');
+    setShowAddModal(false);
+  };
+
   return (
     <section
       aria-label="Daily Quests List"
@@ -59,12 +90,17 @@ export default function DailyQuestsSection({
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
             <h2 className="text-lg font-bold text-slate-900 sm:text-xl">
-              Daily Quests
+              Daily Quests (Misi Harian)
             </h2>
             {roadmap && (
-              <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-bold text-indigo-700 ring-1 ring-indigo-200/60">
-                Roadmap Hari ke-{currentDayNum} / {totalDaysNum}
-              </span>
+              <button
+                type="button"
+                onClick={onOpenRoadmapTab}
+                className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-bold text-indigo-700 ring-1 ring-indigo-200/60 transition hover:bg-indigo-100"
+              >
+                <Map className="h-3 w-3" />
+                Hari ke-{currentDayNum} / {totalDaysNum}
+              </button>
             )}
             {isRestDay && (
               <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2.5 py-0.5 text-xs font-bold text-sky-800">
@@ -79,7 +115,7 @@ export default function DailyQuestsSection({
           <p className="mt-1 text-xs text-slate-500">
             {currentRoadmapDay
               ? `Fokus Hari ke-${currentDayNum} (${currentRoadmapDay.dayName}): ${currentRoadmapDay.milestoneTitle}`
-              : 'Centang misi yang telah diselesaikan untuk meraih XP dan menjaga Daily Strike.'}
+              : 'Selesaikan langkah-langkah terukur hari ini untuk meraih XP dan menjaga Daily Strike.'}
           </p>
         </div>
 
@@ -87,23 +123,138 @@ export default function DailyQuestsSection({
           {totalEstimatedMinutes > 0 && (
             <span className="inline-flex items-center gap-1.5 rounded-xl bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-700">
               <Clock className="h-3.5 w-3.5 text-slate-500" />
-              Total: {totalEstimatedMinutes} Menit
-            </span>
-          )}
-          {!hasStrikeToday && totalCount > 0 && !isRestDay && (
-            <span className="inline-flex items-center gap-1.5 rounded-xl bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 ring-1 ring-amber-200/80">
-              <Sparkles className="h-3.5 w-3.5 text-amber-600" />
-              Misi pertama hari ini = +1 Daily Strike
+              {totalEstimatedMinutes} Menit
             </span>
           )}
           <div className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-50/80 px-3 py-1.5 text-xs font-semibold text-indigo-700 ring-1 ring-indigo-100">
             <Award className="h-3.5 w-3.5 text-indigo-600" />
-            XP Hari Ini: {totalEarnedToday} / {totalAvailableXp} XP
+            {totalEarnedToday} / {totalAvailableXp} XP
           </div>
+
+          <button
+            type="button"
+            onClick={() => setShowAddModal((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 shadow-sm transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700"
+          >
+            {showAddModal ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+            {showAddModal ? 'Tutup' : 'Tambah Misi'}
+          </button>
+
+          {onAdvanceDay && (!roadmap || currentDayNum < totalDaysNum) && (
+            <button
+              type="button"
+              onClick={onAdvanceDay}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-bold text-white shadow-sm transition hover:bg-indigo-600"
+              title="Pindah ke jadwal hari berikutnya"
+            >
+              <FastForward className="h-3.5 w-3.5" />
+              Hari Berikutnya
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Rest / Recovery Day Banner when currentDay falls on non-active study day */}
+      {/* Inline Add Manual Quest Form */}
+      {showAddModal && (
+        <form
+          onSubmit={handleCreateQuest}
+          className="mt-5 space-y-3.5 rounded-xl border border-indigo-100 bg-indigo-50/30 p-4 sm:p-5"
+        >
+          <h3 className="text-xs font-bold uppercase tracking-wider text-indigo-900">
+            ➕ Tambah Misi Harian Spesifik
+          </h3>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700">
+                Langkah / Misi Konkret <span className="text-rose-500">*</span>
+              </label>
+              <input
+                type="text"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="Contoh: Kerjakan 3 Latihan Asynchronous JavaScript"
+                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500"
+                autoFocus
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700">
+                Target Terukur (Indikator Selesai)
+              </label>
+              <input
+                type="text"
+                value={measurableTarget}
+                onChange={(e) => setMeasurableTarget(e.target.value)}
+                placeholder="Contoh: 3 fungsi berjalan tanpa bug & lulus uji input"
+                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700">
+                Estimasi Durasi (Menit)
+              </label>
+              <input
+                type="number"
+                min={5}
+                max={480}
+                value={estimatedMinutes}
+                onChange={(e) => setEstimatedMinutes(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-900"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700">
+                Bobot XP
+              </label>
+              <input
+                type="number"
+                min={5}
+                max={500}
+                value={xp}
+                onChange={(e) => setXp(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-900"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700">
+                Kategori Atribut
+              </label>
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800"
+              >
+                <option value="Intelligence">Intelligence</option>
+                <option value="Discipline">Discipline</option>
+                <option value="Wisdom">Wisdom</option>
+                <option value="Vitality">Vitality</option>
+                <option value="Custom">Custom</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setShowAddModal(false)}
+              className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-600"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-indigo-700"
+            >
+              Simpan Misi
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Rest / Recovery Day Banner */}
       {isRestDay && (
         <div className="mt-5 flex flex-col justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50/80 p-4 text-sky-950 sm:flex-row sm:items-center">
           <div className="flex items-start gap-3">
@@ -113,7 +264,7 @@ export default function DailyQuestsSection({
                 Hari Istirahat (Rest / Recovery Day) — Daily Strike Kamu Aman!
               </p>
               <p className="mt-0.5 text-xs text-sky-800">
-                Hari ini tidak termasuk jadwal belajar aktifmu. Kamu boleh mengambil misi ringan opsional di bawah untuk tambahan XP, atau langsung lanjut ke hari berikutnya tanpa merugikan streak.
+                Hari ini tidak termasuk jadwal belajar aktifmu. Kamu boleh mengambil misi ringan opsional di bawah untuk tambahan XP, atau langsung lanjut ke hari berikutnya tanpa penalti streak.
               </p>
             </div>
           </div>
@@ -138,7 +289,7 @@ export default function DailyQuestsSection({
             Belum ada misi harian di daftar ini.
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            Gunakan Smart Roadmap Planner di atas atau form Dev / Testing Controls untuk menambahkan misi.
+            Klik tombol <strong>Tambah Misi</strong> di atas atau buka menu <strong>Smart Roadmap &amp; Planner</strong> di Navbar untuk men-generate kurikulum harian dengan Gemini AI.
           </p>
         </div>
       ) : (
@@ -186,7 +337,7 @@ export default function DailyQuestsSection({
 
                   <div className="flex-1">
                     <p
-                      className={`text-sm font-semibold leading-snug transition-colors sm:text-base ${
+                      className={`text-sm font-bold leading-snug transition-colors sm:text-base ${
                         quest.completed
                           ? 'text-slate-500 line-through decoration-emerald-500/70'
                           : 'text-slate-900'
@@ -194,7 +345,15 @@ export default function DailyQuestsSection({
                     >
                       {quest.title}
                     </p>
-                    <div className="mt-1.5 flex flex-wrap items-center gap-2">
+
+                    {quest.measurableTarget && (
+                      <p className="mt-1 flex items-start gap-1.5 text-xs text-slate-600">
+                        <Target className="mt-0.5 h-3.5 w-3.5 shrink-0 text-indigo-600" />
+                        <span>{quest.measurableTarget}</span>
+                      </p>
+                    )}
+
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
                       {quest.category && (
                         <span
                           className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset ${badgeStyle}`}
@@ -234,7 +393,7 @@ export default function DailyQuestsSection({
                     <Zap className="h-3.5 w-3.5" />+{quest.xp} XP
                   </span>
 
-                  {/* Optional Remove Quest Button */}
+                  {/* Remove Quest Button */}
                   <button
                     type="button"
                     onClick={() => onDeleteQuest(quest.id)}

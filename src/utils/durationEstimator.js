@@ -1,7 +1,7 @@
 /**
  * Smart Time & Duration Estimator for "Game of Life"
- * Calculates realistic study duration (durationDays), active vs rest days,
- * and study hours from PDF content or manual milestones, active weekdays, and daily minutes.
+ * Supports unlimited duration (including 3 to 5+ months / 90 to 150+ days or multi-year goals)
+ * without any artificial upper cap.
  */
 
 export const DAYS_OF_WEEK = [
@@ -15,6 +15,16 @@ export const DAYS_OF_WEEK = [
 ];
 
 export const DAILY_MINUTE_PRESETS = [30, 45, 60, 90, 120];
+
+export const DURATION_DAY_PRESETS = [
+  { days: 14, label: '2 Minggu (14 Hari)' },
+  { days: 30, label: '1 Bulan (30 Hari)' },
+  { days: 60, label: '2 Bulan (60 Hari)' },
+  { days: 90, label: '3 Bulan (90 Hari)' },
+  { days: 120, label: '4 Bulan (120 Hari)' },
+  { days: 150, label: '5 Bulan (150 Hari)' },
+  { days: 180, label: '6 Bulan (180 Hari)' },
+];
 
 /**
  * Returns the JS weekday integer (0 = Sunday, 1 = Monday, ..., 6 = Saturday) for a 'YYYY-MM-DD' string.
@@ -50,7 +60,7 @@ export function isDateActiveStudyDay(dateStr, activeDays = [1, 2, 3, 4, 5]) {
 }
 
 /**
- * Formats minutes into a human-friendly Indonesian duration string (e.g. "60 menit (1 jam)" or "90 menit (1.5 jam)").
+ * Formats minutes into a human-friendly Indonesian duration string.
  * @param {number} minutes
  * @returns {string}
  */
@@ -62,25 +72,26 @@ export function formatMinutesLabel(minutes) {
 }
 
 /**
- * Locally estimates a realistic total duration (in calendar days) without consuming any API tokens.
- *
- * @param {{
- *   endGoalTitle?: string,
- *   pdfText?: string,
- *   pdfPageCount?: number,
- *   manualMilestones?: Array<{ title: string }>,
- *   activeDays?: number[],
- *   dailyMinutes?: number
- * }} params
- * @returns {{
- *   recommendedDurationDays: number,
- *   requiredActiveDays: number,
- *   estimatedRestDays: number,
- *   totalEstimatedMinutes: number,
- *   totalEstimatedHours: number,
- *   rationale: string,
- *   usedFallbackEstimation: boolean
- * }}
+ * Formats a total number of calendar days into an informative label with months/weeks equivalent.
+ * @param {number} days
+ * @returns {string}
+ */
+export function formatDurationDaysLabel(days) {
+  const total = Math.max(1, Number(days) || 1);
+  if (total >= 30) {
+    const months = +(total / 30).toFixed(1);
+    const weeks = Math.round(total / 7);
+    return `${total} Hari (~${months} Bulan / ${weeks} Minggu)`;
+  }
+  if (total >= 7) {
+    const weeks = +(total / 7).toFixed(1);
+    return `${total} Hari (~${weeks} Minggu)`;
+  }
+  return `${total} Hari`;
+}
+
+/**
+ * Locally estimates a realistic total duration (in calendar days) without any upper cap.
  */
 export function estimateOptimalDuration({
   endGoalTitle = '',
@@ -101,46 +112,60 @@ export function estimateOptimalDuration({
   const validMilestones = (manualMilestones || []).filter(
     (m) => m && m.title && m.title.trim().length > 0
   );
-  const milestoneCount = Math.max(3, validMilestones.length || 4);
+  const milestoneCount = Math.max(4, validMilestones.length || 6);
 
   let totalEstimatedMinutes = 0;
   let usedFallbackEstimation = false;
   let sourceExplanation = '';
 
   if (wordCount >= 30) {
-    // Reading + deep comprehension + practical implementation time from PDF content
-    // ~150 words of technical syllabus/material typically translates to ~25 mins of study & hands-on practice
-    const readingAndPracticeMins = Math.round((wordCount / 150) * 35);
-    const pageBonusMins = Math.max(0, Number(pdfPageCount) || 1) * 30;
-    const milestoneBaseMins = milestoneCount * 90;
+    // Deep reading + hands-on exercises + project implementation from PDF content (no arbitrary upper cap)
+    const readingAndPracticeMins = Math.round((wordCount / 120) * 45);
+    const pageBonusMins = Math.max(0, Number(pdfPageCount) || 1) * 45;
+    const milestoneBaseMins = milestoneCount * 240;
     totalEstimatedMinutes = Math.max(
       milestoneBaseMins,
       readingAndPracticeMins + pageBonusMins
     );
-    totalEstimatedMinutes = Math.min(totalEstimatedMinutes, 5400); // cap at 90 hours for MVP
     sourceExplanation = `isi materi PDF (${wordCount} kata / ${pdfPageCount || 1} halaman)`;
   } else {
-    // Fallback estimation based on milestone count and goal complexity
     usedFallbackEstimation = true;
-    const goalLengthFactor = endGoalTitle && endGoalTitle.length > 45 ? 1.15 : 1.0;
-    // Each milestone typically needs ~3 active study sessions of ~60 mins (180 mins per milestone)
-    totalEstimatedMinutes = Math.round(milestoneCount * 150 * goalLengthFactor);
-    sourceExplanation = `${milestoneCount} anak tangga (milestones) pada mode estimasi lokal`;
+    // Detect if the End Goal mentions long-term mastery or months
+    const lowerGoal = (endGoalTitle || '').toLowerCase();
+    const monthMatch = lowerGoal.match(/(\d+)\s*bulan/);
+    if (monthMatch) {
+      const targetMonths = Math.max(1, Number(monthMatch[1]));
+      const activeDaysForMonths = Math.round(
+        ((targetMonths * 30) * safeActiveDaysCount) / 7
+      );
+      totalEstimatedMinutes = activeDaysForMonths * safeDailyMinutes;
+      sourceExplanation = `target ${targetMonths} bulan pada Tujuan Akhir & ${milestoneCount} fase milestone`;
+    } else {
+      // Comprehensive long-term mastery baseline: ~12-15 hours per milestone phase
+      totalEstimatedMinutes = Math.round(milestoneCount * 720);
+      sourceExplanation = `${milestoneCount} fase anak tangga (milestones) untuk penguasaan mendalam jangka panjang`;
+    }
   }
 
-  // Number of active study days needed
   const requiredActiveDays = Math.max(
     milestoneCount,
     Math.ceil(totalEstimatedMinutes / safeDailyMinutes)
   );
 
-  // Convert active study days to total calendar days based on activeDays per week
-  const rawCalendarDays = Math.ceil((requiredActiveDays * 7) / safeActiveDaysCount);
-  const recommendedDurationDays = Math.min(60, Math.max(milestoneCount, rawCalendarDays));
-  const estimatedRestDays = Math.max(0, recommendedDurationDays - requiredActiveDays);
+  // Convert active study days to total calendar days based on activeDays per week (NO upper cap!)
+  const rawCalendarDays = Math.ceil(
+    (requiredActiveDays * 7) / safeActiveDaysCount
+  );
+  const recommendedDurationDays = Math.max(milestoneCount, rawCalendarDays);
+  const estimatedRestDays = Math.max(
+    0,
+    recommendedDurationDays - requiredActiveDays
+  );
   const totalEstimatedHours = +(totalEstimatedMinutes / 60).toFixed(1);
 
-  const rationale = `Berdasarkan ${sourceExplanation} dengan target belajar ${safeDailyMinutes} menit/hari pada ${safeActiveDaysCount} hari aktif/minggu (~${totalEstimatedHours} jam total belajar efektif), disarankan total durasi ${recommendedDurationDays} hari kalender (${requiredActiveDays} hari belajar aktif + ${estimatedRestDays} hari istirahat/recovery).`;
+  const rationale = `Berdasarkan ${sourceExplanation} dengan target belajar ${safeDailyMinutes} menit/hari pada ${safeActiveDaysCount} hari aktif/minggu (~${totalEstimatedHours} jam total belajar terstruktur), disarankan durasi ${formatDurationDaysLabel(
+    recommendedDurationDays
+  )} (${requiredActiveDays} hari belajar aktif + ${estimatedRestDays} hari istirahat/recovery).`;
 
   return {
     recommendedDurationDays,

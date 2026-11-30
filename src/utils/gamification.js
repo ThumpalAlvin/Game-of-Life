@@ -1,6 +1,5 @@
 /**
- * Gamification, Roadmap Sync & Persistence Utilities for "Game of Life"
- * Separates XP, Level, Daily Strike (Streak), Rest Day protection, Roadmap Day Sync, and localStorage logic.
+ * Gamification, Good Habits Tracker, Roadmap Sync & Persistence Utilities for "Game of Life"
  */
 
 export const STORAGE_KEY = 'game_of_life_mvp_v1';
@@ -116,8 +115,6 @@ export function hasEarnedStrikeToday(lastStrikeDate, currentDate) {
 
 /**
  * Evaluates and normalizes streak state for a given currentDate.
- * If more than 1 calendar day has elapsed since effectiveLastStrikeDate (diff > 1),
- * the streak is broken and resets to 0.
  */
 export function evaluateStreakStatus({
   dailyStrike,
@@ -145,7 +142,6 @@ export function evaluateStreakStatus({
     };
   }
 
-  // Use restProtectedDate if it is more recent than lastStrikeDate to bridge Rest Days without penalty
   const anchorDate =
     restProtectedDate &&
     (!lastStrikeDate || getDayDifference(lastStrikeDate, restProtectedDate) > 0)
@@ -172,6 +168,62 @@ export function evaluateStreakStatus({
 }
 
 /**
+ * Default starter Good Habits (Kebiasaan Baik) with concrete, measurable daily metrics.
+ */
+export function getDefaultHabits() {
+  return [
+    {
+      id: 'habit-1',
+      title: 'Olahraga / Latihan Fisik & Gerak Aktif',
+      targetMetric: 'Minimal 20 menit olahraga atau 3.000 langkah kaki',
+      category: 'Vitality',
+      xp: 25,
+      streak: 0,
+      bestStreak: 0,
+      totalCompletions: 0,
+      completedToday: false,
+      lastCompletedDate: null,
+    },
+    {
+      id: 'habit-2',
+      title: 'Membaca Buku / Dokumentasi Berkualitas',
+      targetMetric: 'Minimal 10 halaman buku atau 1 artikel teknis utuh',
+      category: 'Wisdom',
+      xp: 20,
+      streak: 0,
+      bestStreak: 0,
+      totalCompletions: 0,
+      completedToday: false,
+      lastCompletedDate: null,
+    },
+    {
+      id: 'habit-3',
+      title: 'Deep Focus Block (Tanpa Distraksi Medsos)',
+      targetMetric: 'Minimal 45 menit kerja/belajar fokus tanpa buka medsos',
+      category: 'Discipline',
+      xp: 25,
+      streak: 0,
+      bestStreak: 0,
+      totalCompletions: 0,
+      completedToday: false,
+      lastCompletedDate: null,
+    },
+    {
+      id: 'habit-4',
+      title: 'Jurnal Evaluasi Diri & Rencana Esok Hari',
+      targetMetric: 'Tulis 3 hal yang disyukuri/dicapai & 3 target utama besok',
+      category: 'Mindfulness',
+      xp: 15,
+      streak: 0,
+      bestStreak: 0,
+      totalCompletions: 0,
+      completedToday: false,
+      lastCompletedDate: null,
+    },
+  ];
+}
+
+/**
  * Synchronizes the updated quests list back into state.roadmap.days for the currentDay if a roadmap is active.
  */
 function syncQuestsToRoadmap(roadmap, quests) {
@@ -193,7 +245,7 @@ function syncQuestsToRoadmap(roadmap, quests) {
 }
 
 /**
- * Computes the updated gamification state when a quest is toggled (completed or uncompleted).
+ * Computes the updated gamification state when a Daily Quest is toggled (completed or uncompleted).
  */
 export function toggleQuestCompletion(state, questId) {
   const targetQuest = state.quests.find((q) => q.id === questId);
@@ -271,12 +323,17 @@ export function toggleQuestCompletion(state, questId) {
     };
   } else {
     const newTotalXp = Math.max(0, state.totalXp - Number(targetQuest.xp || 0));
-    const remainingCompletedToday = updatedQuests.some((q) => q.completed);
+    const anyQuestCompletedToday = updatedQuests.some((q) => q.completed);
+    const anyHabitCompletedToday = (state.habits || []).some((h) => h.completedToday);
 
     let nextDailyStrike = state.dailyStrike;
     let nextLastStrikeDate = state.lastStrikeDate;
 
-    if (!remainingCompletedToday && state.lastStrikeDate === currentDate) {
+    if (
+      !anyQuestCompletedToday &&
+      !anyHabitCompletedToday &&
+      state.lastStrikeDate === currentDate
+    ) {
       nextDailyStrike = Math.max(
         0,
         state.preTodayStrike ?? state.dailyStrike - 1
@@ -305,16 +362,155 @@ export function toggleQuestCompletion(state, questId) {
 }
 
 /**
+ * Toggles completion of a Good Habit (Kebiasaan Baik) for today.
+ * Awards XP, updates the habit's personal streak & bestStreak, and triggers Daily Strike if first activity today.
+ */
+export function toggleHabitCompletion(state, habitId) {
+  const habits = Array.isArray(state.habits) ? state.habits : getDefaultHabits();
+  const targetHabit = habits.find((h) => h.id === habitId);
+  if (!targetHabit) {
+    return { nextState: state, event: null };
+  }
+
+  const isCompleting = !targetHabit.completedToday;
+  const currentDate = state.currentDate;
+  const prevXpStats = calculateXpStats(state.totalXp);
+
+  if (isCompleting) {
+    const newTotalXp = state.totalXp + Number(targetHabit.xp || 0);
+    const nextXpStats = calculateXpStats(newTotalXp);
+    const leveledUp = nextXpStats.level > prevXpStats.level;
+
+    // Calculate individual habit streak
+    const diff = getDayDifference(targetHabit.lastCompletedDate, currentDate);
+    const baseHabitStreak =
+      diff === 1 || diff === 0 ? Number(targetHabit.streak) || 0 : 0;
+    const nextHabitStreak = baseHabitStreak + 1;
+    const nextBestStreak = Math.max(
+      Number(targetHabit.bestStreak) || 0,
+      nextHabitStreak
+    );
+
+    const updatedHabits = habits.map((h) =>
+      h.id === habitId
+        ? {
+            ...h,
+            completedToday: true,
+            preTodayStreak: targetHabit.streak || 0,
+            preTodayLastDate: targetHabit.lastCompletedDate || null,
+            streak: nextHabitStreak,
+            bestStreak: nextBestStreak,
+            totalCompletions: (Number(h.totalCompletions) || 0) + 1,
+            lastCompletedDate: currentDate,
+          }
+        : h
+    );
+
+    // Also evaluate overall Daily Strike
+    const streakEval = evaluateStreakStatus({
+      dailyStrike: state.dailyStrike,
+      lastStrikeDate: state.lastStrikeDate,
+      restProtectedDate: state.restProtectedDate,
+      currentDate,
+    });
+
+    let nextDailyStrike = streakEval.dailyStrike;
+    let nextLastStrikeDate = state.lastStrikeDate;
+    let nextPreTodayStrike = state.preTodayStrike ?? streakEval.dailyStrike;
+    let nextPreTodayStrikeDate =
+      state.preTodayStrikeDate ?? state.lastStrikeDate;
+    let strikeIncremented = false;
+
+    if (!streakEval.hasStrikeToday) {
+      nextPreTodayStrike = streakEval.dailyStrike;
+      nextPreTodayStrikeDate = streakEval.isStreakBroken
+        ? null
+        : state.lastStrikeDate;
+      nextDailyStrike = streakEval.dailyStrike + 1;
+      nextLastStrikeDate = currentDate;
+      strikeIncremented = true;
+    }
+
+    return {
+      nextState: {
+        ...state,
+        totalXp: newTotalXp,
+        dailyStrike: nextDailyStrike,
+        lastStrikeDate: nextLastStrikeDate,
+        preTodayStrike: nextPreTodayStrike,
+        preTodayStrikeDate: nextPreTodayStrikeDate,
+        habits: updatedHabits,
+      },
+      event: {
+        type: 'HABIT_COMPLETED',
+        habitTitle: targetHabit.title,
+        xpGained: targetHabit.xp,
+        habitStreak: nextHabitStreak,
+        leveledUp,
+        newLevel: nextXpStats.level,
+        strikeIncremented,
+        newStrike: nextDailyStrike,
+      },
+    };
+  } else {
+    // Undo habit completion
+    const newTotalXp = Math.max(0, state.totalXp - Number(targetHabit.xp || 0));
+    const updatedHabits = habits.map((h) =>
+      h.id === habitId
+        ? {
+            ...h,
+            completedToday: false,
+            streak: Math.max(0, Number(h.preTodayStreak ?? (h.streak - 1)) || 0),
+            totalCompletions: Math.max(0, (Number(h.totalCompletions) || 1) - 1),
+            lastCompletedDate: h.preTodayLastDate ?? null,
+          }
+        : h
+    );
+
+    const anyQuestCompletedToday = (state.quests || []).some((q) => q.completed);
+    const anyHabitCompletedToday = updatedHabits.some((h) => h.completedToday);
+
+    let nextDailyStrike = state.dailyStrike;
+    let nextLastStrikeDate = state.lastStrikeDate;
+
+    if (
+      !anyQuestCompletedToday &&
+      !anyHabitCompletedToday &&
+      state.lastStrikeDate === currentDate
+    ) {
+      nextDailyStrike = Math.max(
+        0,
+        state.preTodayStrike ?? state.dailyStrike - 1
+      );
+      nextLastStrikeDate = state.preTodayStrikeDate ?? null;
+    }
+
+    return {
+      nextState: {
+        ...state,
+        totalXp: newTotalXp,
+        dailyStrike: nextDailyStrike,
+        lastStrikeDate: nextLastStrikeDate,
+        habits: updatedHabits,
+      },
+      event: {
+        type: 'HABIT_UNCHECKED',
+        habitTitle: targetHabit.title,
+        xpLost: targetHabit.xp,
+      },
+    };
+  }
+}
+
+/**
  * Advances the application state to the next calendar day (or by N days).
- * If a Smart Roadmap is active and daysToAdvance === 1, also advances roadmap.currentDay
- * up to roadmap.durationDays and loads that day's quests without calling any API.
- * If the day being left was a Rest / Recovery Day, protects the user's streak from penalty.
+ * Resets daily quests & daily habit check-ins, advances roadmap.currentDay (0 API calls),
+ * and protects streak on Rest Days.
  */
 export function advanceToNextDay(state, daysToAdvance = 1) {
   const nextDate = addDaysISO(state.currentDate, daysToAdvance);
   const previousStreak = state.dailyStrike;
 
-  // Check if current day is a Rest / Recovery Day in an active roadmap
   const activeRoadmap = state.roadmap;
   const currentRoadmapDayObj =
     activeRoadmap && Array.isArray(activeRoadmap.days)
@@ -325,7 +521,6 @@ export function advanceToNextDay(state, daysToAdvance = 1) {
 
   const isLeavingRestDay = Boolean(currentRoadmapDayObj?.isRestDay);
 
-  // If leaving a Rest Day while holding an active streak, bridge restProtectedDate so the user isn't penalized
   let nextRestProtectedDate = state.restProtectedDate || null;
   if (isLeavingRestDay && daysToAdvance === 1 && state.dailyStrike > 0) {
     const currentStreakEval = evaluateStreakStatus({
@@ -375,6 +570,22 @@ export function advanceToNextDay(state, daysToAdvance = 1) {
     }
   }
 
+  // Reset habits completedToday for the new day and evaluate each habit's individual streak
+  const currentHabits = Array.isArray(state.habits)
+    ? state.habits
+    : getDefaultHabits();
+  const nextHabits = currentHabits.map((h) => {
+    const diff = getDayDifference(h.lastCompletedDate, nextDate);
+    const habitStreakAlive = diff !== null && diff <= 1;
+    return {
+      ...h,
+      completedToday: false,
+      streak: habitStreakAlive ? Number(h.streak) || 0 : 0,
+      preTodayStreak: habitStreakAlive ? Number(h.streak) || 0 : 0,
+      preTodayLastDate: habitStreakAlive ? h.lastCompletedDate : null,
+    };
+  });
+
   const nextState = {
     ...state,
     currentDate: nextDate,
@@ -384,6 +595,7 @@ export function advanceToNextDay(state, daysToAdvance = 1) {
     preTodayStrike: streakEval.dailyStrike,
     preTodayStrikeDate: streakEval.isStreakBroken ? null : state.lastStrikeDate,
     quests: nextQuests,
+    habits: nextHabits,
     roadmap: nextRoadmap,
   };
 
@@ -391,13 +603,13 @@ export function advanceToNextDay(state, daysToAdvance = 1) {
     nextState,
     streakReset: streakEval.isStreakBroken,
     previousStreak,
-    protectedByRestDay: isLeavingRestDay && !streakEval.isStreakBroken && state.dailyStrike > 0,
+    protectedByRestDay:
+      isLeavingRestDay && !streakEval.isStreakBroken && state.dailyStrike > 0,
   };
 }
 
 /**
- * Applies a newly generated Smart Roadmap into the application state,
- * setting currentDay = 1 and populating the main Dashboard quests with Day 1's quests.
+ * Applies a newly generated Smart Roadmap into the application state.
  */
 export function applyRoadmapToState(state, roadmap) {
   if (!roadmap || !Array.isArray(roadmap.days) || roadmap.days.length === 0) {
@@ -430,7 +642,7 @@ export function getInitialState() {
     endGoal: {
       title: 'Menjadi Full-Stack Software Engineer & Meluncurkan Produk SaaS Mandiri',
       category: 'Karier & Mastery',
-      targetNote: 'Fokus konsisten setiap hari minimal 1 misi selesai untuk menjaga momentum.',
+      targetNote: 'Fokus konsisten setiap hari menyelesaikan misi terukur dan membangun kebiasaan baik.',
       updatedAt: today,
     },
     totalXp: 40,
@@ -441,11 +653,13 @@ export function getInitialState() {
     preTodayStrikeDate: null,
     currentDate: today,
     roadmap: null,
+    habits: getDefaultHabits(),
     quests: [
       {
         id: 'quest-1',
-        title: 'Deep Work Coding / Belajar Arsitektur Sistem (60 Menit)',
-        estimatedMinutes: 60,
+        title: 'Deep Work Coding: Implementasi 2 Komponen Fitur Utama & Unit Test',
+        measurableTarget: 'Target Terukur: 2 komponen selesai & berjalan tanpa error di browser',
+        estimatedMinutes: 45,
         xp: 50,
         category: 'Intelligence',
         completed: false,
@@ -453,27 +667,20 @@ export function getInitialState() {
       },
       {
         id: 'quest-2',
-        title: 'Olahraga / Latihan Fisik Ringan (30 Menit)',
-        estimatedMinutes: 30,
-        xp: 30,
-        category: 'Vitality',
-        completed: false,
-        completedAt: null,
-      },
-      {
-        id: 'quest-3',
-        title: 'Membaca Buku / Dokumentasi Teknis (15 Halaman)',
+        title: 'Bedah Arsitektur & Catat 5 Poin Penting Dokumentasi Teknis',
+        measurableTarget: 'Target Terukur: Minimal 5 poin arsitektur tercatat rapi di dokumen',
         estimatedMinutes: 25,
-        xp: 25,
+        xp: 30,
         category: 'Wisdom',
         completed: false,
         completedAt: null,
       },
       {
-        id: 'quest-4',
-        title: 'Review Progres Harian & Rencana Esok Hari',
-        estimatedMinutes: 15,
-        xp: 20,
+        id: 'quest-3',
+        title: 'Latihan Problem Solving / Refactoring Kode (1 Studi Kasus)',
+        measurableTarget: 'Target Terukur: 1 fungsi/algoritma selesai dioptimasi dan diuji',
+        estimatedMinutes: 20,
+        xp: 25,
         category: 'Discipline',
         completed: false,
         completedAt: null,
@@ -529,6 +736,10 @@ export function loadStateFromStorage() {
       restProtectedDate: streakEval.isStreakBroken ? null : restProtectedDate,
       currentDate,
       roadmap: parsed.roadmap || null,
+      habits:
+        Array.isArray(parsed.habits) && parsed.habits.length > 0
+          ? parsed.habits
+          : fallback.habits,
       quests: Array.isArray(parsed.quests) ? parsed.quests : fallback.quests,
     };
   } catch (err) {

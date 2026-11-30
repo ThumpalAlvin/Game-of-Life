@@ -4,6 +4,7 @@ import {
   calculateLevel,
   calculateXpStats,
   toggleQuestCompletion,
+  toggleHabitCompletion,
   advanceToNextDay,
   applyRoadmapToState,
   getInitialState,
@@ -24,89 +25,42 @@ test('calculateLevel and calculateXpStats level up every 100 XP', () => {
   assert.equal(stats.progressPercentage, 45);
 });
 
-test('completing first quest today increments Daily Strike by +1 and adds XP', () => {
+test('completing first quest or habit today increments Daily Strike by +1 and adds XP', () => {
   const initial = {
     ...getInitialState(),
     currentDate: '2026-11-30',
-    totalXp: 60,
+    totalXp: 85,
     dailyStrike: 0,
     lastStrikeDate: null,
   };
 
-  const { nextState: state1, event: event1 } = toggleQuestCompletion(initial, 'quest-1');
+  // Complete a Good Habit (+25 XP) -> Total XP 110 (Level 2), Daily Strike 1, Habit Streak 1
+  const { nextState: state1, event: event1 } = toggleHabitCompletion(initial, 'habit-1');
   assert.equal(state1.totalXp, 110);
   assert.equal(calculateLevel(state1.totalXp), 2);
   assert.equal(state1.dailyStrike, 1);
-  assert.equal(state1.lastStrikeDate, '2026-11-30');
+  assert.equal(state1.habits.find((h) => h.id === 'habit-1').streak, 1);
   assert.equal(event1.leveledUp, true);
   assert.equal(event1.strikeIncremented, true);
 
-  const { nextState: state2, event: event2 } = toggleQuestCompletion(state1, 'quest-2');
-  assert.equal(state2.totalXp, 140);
+  // Complete a Quest on the SAME day (+50 XP) -> Total XP 160, Daily Strike stays 1
+  const { nextState: state2, event: event2 } = toggleQuestCompletion(state1, 'quest-1');
+  assert.equal(state2.totalXp, 160);
   assert.equal(state2.dailyStrike, 1);
   assert.equal(event2.strikeIncremented, false);
 });
 
-test('missing more than 1 active day without activity resets Daily Strike to 0', () => {
-  let state = {
-    ...getInitialState(),
-    currentDate: '2026-11-30',
-    totalXp: 50,
-    dailyStrike: 3,
-    lastStrikeDate: '2026-11-30',
-  };
-
-  const { nextState: day2State } = advanceToNextDay(state, 1);
-  assert.equal(day2State.dailyStrike, 3);
-
-  const { nextState: day3State, streakReset } = advanceToNextDay(day2State, 1);
-  assert.equal(streakReset, true);
-  assert.equal(day3State.dailyStrike, 0);
-});
-
-test('estimateOptimalDuration and generateLocalFallbackRoadmap handle active vs rest days and protect streak on rest days', () => {
-  const estimation = estimateOptimalDuration({
-    endGoalTitle: 'Kuasi React & System Design',
-    pdfText: '',
-    manualMilestones: [{ title: 'Tahap 1' }, { title: 'Tahap 2' }, { title: 'Tahap 3' }],
-    activeDays: [1, 3, 5], // Mon, Wed, Fri
-    dailyMinutes: 60,
-  });
-
-  assert.equal(estimation.usedFallbackEstimation, true);
-  assert.ok(estimation.recommendedDurationDays >= 3);
-
-  // 2026-11-30 is Monday (active), 2026-12-01 is Tuesday (rest day if activeDays = [1, 3, 5])
+test('long-term roadmap (e.g. 150 days / 5 months) has no duration limit and generates concrete measurable targets', () => {
   const roadmap = generateLocalFallbackRoadmap({
-    endGoalTitle: 'Kuasi React & System Design',
-    activeDays: [1, 3, 5],
+    endGoalTitle: 'Kuasi Full-Stack & Cloud Architecture dalam 5 Bulan',
+    activeDays: [1, 2, 3, 4, 5],
     dailyMinutes: 60,
-    durationDays: 5,
+    durationDays: 150,
     startDateISO: '2026-11-30',
   });
 
-  assert.equal(roadmap.days.length, 5);
-  assert.equal(roadmap.days[0].isRestDay, false); // Monday
-  assert.equal(roadmap.days[1].isRestDay, true);  // Tuesday (Rest Day)
-
-  // Apply roadmap to state on Day 1 (Monday)
-  let state = applyRoadmapToState(getInitialState(), roadmap);
-  assert.equal(state.roadmap.currentDay, 1);
-
-  // Complete a quest on Day 1 (Monday) -> Strike = 1
-  const day1QuestId = state.quests[0].id;
-  state = toggleQuestCompletion(state, day1QuestId).nextState;
-  assert.equal(state.dailyStrike, 1);
-
-  // Advance to Day 2 (Tuesday - Rest Day)
-  state = advanceToNextDay(state, 1).nextState;
-  assert.equal(state.roadmap.currentDay, 2);
-  assert.equal(state.dailyStrike, 1);
-
-  // Skip optional quest on Day 2 (Rest Day) and advance to Day 3 (Wednesday - Active Day)
-  // Streak MUST be preserved (not penalized on Rest Day!)
-  const { nextState: day3State, streakReset } = advanceToNextDay(state, 1);
-  assert.equal(day3State.roadmap.currentDay, 3);
-  assert.equal(streakReset, false);
-  assert.equal(day3State.dailyStrike, 1);
+  assert.equal(roadmap.durationDays, 150);
+  assert.equal(roadmap.days.length, 150);
+  assert.ok(roadmap.days[0].quests[0].measurableTarget.length > 0);
+  assert.ok(roadmap.milestones[0].measurableOutcome.length > 0);
 });

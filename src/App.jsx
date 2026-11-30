@@ -6,12 +6,19 @@ import {
   Flame,
   AlertTriangle,
   CheckCircle2,
+  Map,
+  LayoutDashboard,
+  HeartHandshake,
+  Key,
+  FastForward,
+  X,
+  RotateCcw,
 } from 'lucide-react';
 import EndGoalCard from './components/EndGoalCard';
 import PlayerStatsSection from './components/PlayerStatsSection';
 import SmartRoadmapPlanner from './components/SmartRoadmapPlanner';
 import DailyQuestsSection from './components/DailyQuestsSection';
-import DevTestingControls from './components/DevTestingControls';
+import GoodHabitsSection from './components/GoodHabitsSection';
 import {
   loadStateFromStorage,
   saveStateToStorage,
@@ -19,14 +26,30 @@ import {
   calculateXpStats,
   hasEarnedStrikeToday,
   toggleQuestCompletion,
+  toggleHabitCompletion,
   advanceToNextDay,
   applyRoadmapToState,
   formatDisplayDate,
 } from './utils/gamification';
+import {
+  getConfiguredApiKey,
+  saveLocalApiKey,
+} from './utils/roadmapGenerator';
 
 export default function App() {
   const [gameState, setGameState] = useState(() => loadStateFromStorage());
+  const [activeTab, setActiveTab] = useState('dashboard'); // 'dashboard' | 'roadmap' | 'habits'
   const [banner, setBanner] = useState(null);
+
+  // Gemini API Key Pop-up Modal State
+  const [showApiKeyModal, setShowApiKeyModal] = useState(false);
+  const [apiKeyInfo, setApiKeyInfo] = useState(() => getConfiguredApiKey());
+  const [apiKeyInput, setApiKeyInput] = useState(() =>
+    getConfiguredApiKey().source === 'localStorage'
+      ? getConfiguredApiKey().apiKey
+      : ''
+  );
+  const [showConfirmResetModal, setShowConfirmResetModal] = useState(false);
 
   // Sync every state update to localStorage
   useEffect(() => {
@@ -45,6 +68,25 @@ export default function App() {
     gameState.lastStrikeDate,
     gameState.currentDate
   );
+
+  const handleSaveApiKeyModal = (e) => {
+    e.preventDefault();
+    saveLocalApiKey(apiKeyInput);
+    const updatedInfo = getConfiguredApiKey();
+    setApiKeyInfo(updatedInfo);
+    setShowApiKeyModal(false);
+    setBanner({
+      tone: updatedInfo.source !== 'none' ? 'emerald' : 'slate',
+      title:
+        updatedInfo.source !== 'none'
+          ? 'Gemini API Key Berhasil Disimpan!'
+          : 'Gemini API Key Dihapus',
+      message:
+        updatedInfo.source !== 'none'
+          ? 'Sekarang kamu bisa membuat kurikulum konkret jangka panjang & rekomendasi kebiasaan dengan Gemini AI.'
+          : 'Aplikasi kembali menggunakan mode Local Smart Fallback.',
+    });
+  };
 
   const handleUpdateEndGoal = useCallback((updatedGoal) => {
     setGameState((prev) => ({
@@ -73,7 +115,7 @@ export default function App() {
     setBanner({
       tone: 'emerald',
       title: `Smart Roadmap (${newRoadmap.durationDays} Hari) Berhasil Dibuat!`,
-      message: `${newRoadmap.generatorMessage} Dimulai dari Hari ke-1 (${newRoadmap.milestones.length} Anak Tangga).`,
+      message: `${newRoadmap.generatorMessage} Misi Hari ke-1 sudah siap di Dashboard.`,
     });
   }, []);
 
@@ -134,13 +176,16 @@ export default function App() {
   }, []);
 
   const handleAddQuest = useCallback(
-    ({ title, xp, estimatedMinutes, category }) => {
+    ({ title, measurableTarget, xp, estimatedMinutes, category }) => {
       const newQuest = {
         id: `quest-${Date.now()}`,
         title,
+        measurableTarget:
+          measurableTarget ||
+          `Target Terukur: Selesaikan dalam ${estimatedMinutes || 30} menit.`,
         xp: Number(xp),
         estimatedMinutes: Number(estimatedMinutes) || 30,
-        category: category || 'Custom',
+        category: category || 'Intelligence',
         completed: false,
         completedAt: null,
       };
@@ -152,8 +197,8 @@ export default function App() {
 
       setBanner({
         tone: 'indigo',
-        title: 'Misi Baru Ditambahkan',
-        message: `"${title}" (${newQuest.estimatedMinutes} menit • +${xp} XP) berhasil ditambahkan ke daftar misi hari ini.`,
+        title: 'Misi Harian Ditambahkan',
+        message: `"${title}" (${newQuest.estimatedMinutes} menit • +${xp} XP) berhasil ditambahkan.`,
       });
     },
     []
@@ -166,7 +211,85 @@ export default function App() {
     }));
   }, []);
 
-  const handleSimulateNextDay = useCallback((daysToAdvance = 1) => {
+  // Good Habits Handlers
+  const handleToggleHabit = useCallback((habitId) => {
+    setGameState((prev) => {
+      const { nextState, event } = toggleHabitCompletion(prev, habitId);
+
+      if (event?.type === 'HABIT_COMPLETED') {
+        const parts = [
+          `+${event.xpGained} XP dari kebiasaan "${event.habitTitle}" (Streak Kebiasaan: ${event.habitStreak} hari).`,
+        ];
+        if (event.strikeIncremented) {
+          parts.push(`Daily Strike bertambah menjadi ${event.newStrike} hari!`);
+        }
+        if (event.leveledUp) {
+          parts.push(`Selamat! Kamu naik ke Level ${event.newLevel}!`);
+        }
+
+        setBanner({
+          tone: event.leveledUp
+            ? 'violet'
+            : event.strikeIncremented
+            ? 'amber'
+            : 'emerald',
+          title: event.leveledUp
+            ? `LEVEL UP! Sekarang Level ${event.newLevel}`
+            : `Kebiasaan Baik Selesai! (+${event.xpGained} XP)`,
+          message: parts.join(' '),
+        });
+      }
+
+      return nextState;
+    });
+  }, []);
+
+  const handleAddHabit = useCallback(({ title, targetMetric, category, xp }) => {
+    const newHabit = {
+      id: `habit-${Date.now()}`,
+      title,
+      targetMetric,
+      category: category || 'Discipline',
+      xp: Number(xp) || 20,
+      streak: 0,
+      bestStreak: 0,
+      totalCompletions: 0,
+      completedToday: false,
+      lastCompletedDate: null,
+    };
+
+    setGameState((prev) => ({
+      ...prev,
+      habits: [...(prev.habits || []), newHabit],
+    }));
+
+    setBanner({
+      tone: 'emerald',
+      title: 'Kebiasaan Baik Baru Ditambahkan',
+      message: `"${title}" (+${newHabit.xp} XP/hari) siap dibangun secara konsisten.`,
+    });
+  }, []);
+
+  const handleAddMultipleHabits = useCallback((newHabits) => {
+    setGameState((prev) => ({
+      ...prev,
+      habits: [...(prev.habits || []), ...newHabits],
+    }));
+    setBanner({
+      tone: 'emerald',
+      title: `${newHabits.length} Kebiasaan Baik dari Gemini AI Ditambahkan!`,
+      message: 'Rekomendasi kebiasaan terukur yang disesuaikan dengan Tujuan Akhirmu telah masuk ke daftar.',
+    });
+  }, []);
+
+  const handleDeleteHabit = useCallback((habitId) => {
+    setGameState((prev) => ({
+      ...prev,
+      habits: (prev.habits || []).filter((h) => h.id !== habitId),
+    }));
+  }, []);
+
+  const handleAdvanceNextDay = useCallback((daysToAdvance = 1) => {
     setGameState((prev) => {
       const {
         nextState,
@@ -183,7 +306,7 @@ export default function App() {
         setBanner({
           tone: 'rose',
           title: 'Daily Strike Reset ke 0!',
-          message: `Melewati lebih dari 1 hari aktif tanpa menyelesaikan misi (streak sebelumnya: ${previousStreak} hari). Selesaikan misi hari ini untuk memulai streak baru!`,
+          message: `Melewati lebih dari 1 hari aktif tanpa menyelesaikan misi/kebiasaan (streak sebelumnya: ${previousStreak} hari).`,
         });
       } else if (protectedByRestDay) {
         setBanner({
@@ -197,8 +320,8 @@ export default function App() {
           title: `Berpindah ke ${formatDisplayDate(nextState.currentDate)}${roadmapDayLabel}`,
           message:
             nextState.dailyStrike > 0
-              ? `Misi hari ini telah dimuat dari localStorage (0 pemanggilan API). Selesaikan minimal 1 misi untuk melanjutkan streak ${nextState.dailyStrike} harimu!`
-              : 'Hari baru dimulai. Selesaikan misi pertamamu hari ini untuk mendapatkan +1 Daily Strike!',
+              ? `Misi & kebiasaan hari ini telah siap. Selesaikan minimal 1 aktivitas untuk melanjutkan streak ${nextState.dailyStrike} harimu!`
+              : 'Hari baru dimulai. Selesaikan misi atau kebiasaan pertamamu hari ini untuk +1 Daily Strike!',
         });
       }
 
@@ -209,6 +332,7 @@ export default function App() {
   const handleResetAllData = useCallback(() => {
     const freshState = getInitialState();
     setGameState(freshState);
+    setShowConfirmResetModal(false);
     setBanner({
       tone: 'slate',
       title: 'Data Berhasil Di-reset',
@@ -216,35 +340,102 @@ export default function App() {
     });
   }, []);
 
+  const activeRoadmap = gameState.roadmap;
+  const currentRoadmapDayObj =
+    activeRoadmap && Array.isArray(activeRoadmap.days)
+      ? activeRoadmap.days.find(
+          (d) => Number(d.dayNumber) === Number(activeRoadmap.currentDay)
+        )
+      : null;
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
-      {/* Top Navbar */}
-      <header className="sticky top-0 z-20 border-b border-slate-200/80 bg-white/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3.5 sm:px-6 lg:px-8">
+      {/* Clean Top Navbar with Navigation Tabs & Gemini AI Key Modal Trigger */}
+      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
+          {/* Brand */}
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-900 text-white shadow-sm">
               <Gamepad2 className="h-5 w-5" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-base font-extrabold tracking-tight text-slate-900 sm:text-lg">
-                  Game of Life
-                </h1>
-                <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-indigo-700 ring-1 ring-indigo-200/60">
-                  Smart Roadmap Planner
-                </span>
-              </div>
-              <p className="text-xs text-slate-500">
-                Personal Gamification &amp; Adaptive Study Planner • LocalStorage Persistence
+              <h1 className="text-base font-extrabold tracking-tight text-slate-900 sm:text-lg">
+                Game of Life
+              </h1>
+              <p className="hidden text-[11px] text-slate-500 sm:block">
+                {formatDisplayDate(gameState.currentDate)}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
-            <div className="hidden items-center gap-1.5 rounded-xl bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-700 sm:flex">
-              <Calendar className="h-3.5 w-3.5 text-indigo-600" />
-              <span>{formatDisplayDate(gameState.currentDate)}</span>
-            </div>
+          {/* Center Navigation Tabs (Dashboard | Smart Roadmap & Planner | Kebiasaan) */}
+          <nav
+            aria-label="Main Navigation"
+            className="flex items-center gap-1 rounded-xl bg-slate-100 p-1"
+          >
+            <button
+              type="button"
+              onClick={() => setActiveTab('dashboard')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                activeTab === 'dashboard'
+                  ? 'bg-white text-indigo-700 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <LayoutDashboard className="h-3.5 w-3.5" />
+              <span>Dashboard</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('roadmap')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                activeTab === 'roadmap'
+                  ? 'bg-white text-indigo-700 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Map className="h-3.5 w-3.5" />
+              <span>Smart Roadmap &amp; Planner</span>
+              {activeRoadmap && (
+                <span className="rounded-full bg-indigo-100 px-1.5 py-0.2 text-[10px] font-extrabold text-indigo-700">
+                  H-{activeRoadmap.currentDay}/{activeRoadmap.durationDays}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('habits')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                activeTab === 'habits'
+                  ? 'bg-white text-emerald-700 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <HeartHandshake className="h-3.5 w-3.5" />
+              <span>Kebiasaan</span>
+            </button>
+          </nav>
+
+          {/* Right Quick Actions: Gemini AI Key Modal Button & Player Level Pill */}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowApiKeyModal(true)}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                apiKeyInfo.source !== 'none'
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                  : 'border-slate-200 bg-white text-slate-700 hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700'
+              }`}
+              title="Atur Gemini API Key"
+            >
+              <Key className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">
+                {apiKeyInfo.source !== 'none' ? 'AI Aktif' : 'AI Key'}
+              </span>
+            </button>
+
             <div className="flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm">
               <span>Lv. {xpStats.level}</span>
               <span className="text-indigo-200">•</span>
@@ -254,7 +445,86 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Dashboard Content */}
+      {/* Pop-up Modal: Gemini API Key Configuration */}
+      {showApiKeyModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
+                  <Key className="h-4 w-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Pengaturan Gemini API Key
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Disimpan aman hanya di localStorage browser kamu
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowApiKeyModal(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveApiKeyModal} className="mt-4 space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700">
+                  Masukkan Gemini API Key (Google AI Studio)
+                </label>
+                <input
+                  type="password"
+                  value={apiKeyInput}
+                  onChange={(e) => setApiKeyInput(e.target.value)}
+                  placeholder="AIzaSy..."
+                  className="mt-1.5 w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm font-medium text-slate-900 outline-none focus:border-indigo-500 focus:bg-white"
+                  autoFocus
+                />
+                <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">
+                  Digunakan untuk men-generate langkah kurikulum jangka panjang (3–5+ bulan) yang konkret &amp; terukur serta rekomendasi Kebiasaan Baik sesuai Tujuan Akhirmu.
+                </p>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                {apiKeyInfo.source === 'localStorage' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setApiKeyInput('');
+                      saveLocalApiKey('');
+                      setApiKeyInfo(getConfiguredApiKey());
+                      setShowApiKeyModal(false);
+                    }}
+                    className="mr-auto text-xs font-semibold text-rose-600 hover:underline"
+                  >
+                    Hapus Key
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowApiKeyModal(false)}
+                  className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-indigo-700"
+                >
+                  Simpan API Key
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Main Content */}
       <main className="mx-auto w-full max-w-5xl flex-1 space-y-6 px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
         {/* Dynamic Feedback Toast / Banner */}
         {banner && (
@@ -297,53 +567,168 @@ export default function App() {
           </div>
         )}
 
-        {/* 1. End Goal Section */}
-        <EndGoalCard
-          endGoal={gameState.endGoal}
-          onUpdateEndGoal={handleUpdateEndGoal}
-        />
+        {/* ====================================================================
+            TAB 1: MAIN DASHBOARD (Clean, Minimalist: End Goal, Stats, Quests, Habits)
+            ==================================================================== */}
+        {activeTab === 'dashboard' && (
+          <>
+            {/* 1. End Goal Section */}
+            <EndGoalCard
+              endGoal={gameState.endGoal}
+              onUpdateEndGoal={handleUpdateEndGoal}
+            />
 
-        {/* 2. Player Stats & Daily Strike */}
-        <PlayerStatsSection
-          xpStats={xpStats}
-          dailyStrike={gameState.dailyStrike}
-          hasStrikeToday={hasStrikeToday}
-          lastStrikeDate={gameState.lastStrikeDate}
-          currentDate={gameState.currentDate}
-        />
+            {/* 2. Player Stats & Daily Strike */}
+            <PlayerStatsSection
+              xpStats={xpStats}
+              dailyStrike={gameState.dailyStrike}
+              hasStrikeToday={hasStrikeToday}
+              lastStrikeDate={gameState.lastStrikeDate}
+              currentDate={gameState.currentDate}
+            />
 
-        {/* 3. Smart Roadmap, Time & Duration Planner */}
-        <SmartRoadmapPlanner
-          endGoal={gameState.endGoal}
-          currentDate={gameState.currentDate}
-          roadmap={gameState.roadmap}
-          onApplyRoadmap={handleApplyRoadmap}
-          onAdvanceDay={() => handleSimulateNextDay(1)}
-          onUpdateRoadmapMilestones={handleUpdateRoadmapMilestones}
-        />
+            {/* Compact Roadmap Bar on Dashboard */}
+            <div className="flex flex-col justify-between gap-3 rounded-2xl border border-indigo-100 bg-gradient-to-r from-indigo-50/80 via-white to-sky-50/70 p-4 shadow-xs sm:flex-row sm:items-center sm:px-6">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white">
+                  <Map className="h-5 w-5" />
+                </div>
+                <div>
+                  {activeRoadmap ? (
+                    <>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-extrabold uppercase tracking-wider text-indigo-700">
+                          Roadmap Hari ke-{activeRoadmap.currentDay} dari {activeRoadmap.durationDays}
+                        </span>
+                        <span className="text-xs text-slate-500">
+                          • {formatDisplayDate(gameState.currentDate)}
+                        </span>
+                      </div>
+                      <p className="text-xs font-semibold text-slate-800 sm:text-sm">
+                        {currentRoadmapDayObj?.milestoneTitle || activeRoadmap.endGoalTitle}
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <p className="text-xs font-bold text-slate-900 sm:text-sm">
+                        Ingin Menyusun Jadwal Misi 3–5+ Bulan dengan Gemini AI?
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        Buka menu Smart Roadmap &amp; Planner untuk memecah Tujuan Akhirmu menjadi langkah harian yang konkret &amp; terukur.
+                      </p>
+                    </>
+                  )}
+                </div>
+              </div>
 
-        {/* 4. Daily Quests List (Current Day Quests + Rest Day handling) */}
-        <DailyQuestsSection
-          quests={gameState.quests}
-          onToggleQuest={handleToggleQuest}
-          onDeleteQuest={handleDeleteQuest}
-          hasStrikeToday={hasStrikeToday}
-          roadmap={gameState.roadmap}
-          onAdvanceDay={() => handleSimulateNextDay(1)}
-        />
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('roadmap')}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-indigo-700"
+                >
+                  <Map className="h-3.5 w-3.5" />
+                  {activeRoadmap ? 'Lihat Detail Roadmap' : 'Buka Smart Roadmap & Planner'}
+                </button>
+              </div>
+            </div>
 
-        {/* 5. Dev / Testing Controls */}
-        <DevTestingControls
-          currentDate={gameState.currentDate}
-          onAddQuest={handleAddQuest}
-          onSimulateNextDay={handleSimulateNextDay}
-          onResetAllData={handleResetAllData}
-        />
+            {/* 3. Daily Quests List */}
+            <DailyQuestsSection
+              quests={gameState.quests}
+              onToggleQuest={handleToggleQuest}
+              onAddQuest={handleAddQuest}
+              onDeleteQuest={handleDeleteQuest}
+              hasStrikeToday={hasStrikeToday}
+              roadmap={gameState.roadmap}
+              onAdvanceDay={() => handleAdvanceNextDay(1)}
+              onOpenRoadmapTab={() => setActiveTab('roadmap')}
+            />
+
+            {/* 4. Good Habits Section (Fitur Kebiasaan Baik) */}
+            <GoodHabitsSection
+              habits={gameState.habits}
+              endGoalTitle={gameState.endGoal?.title}
+              onToggleHabit={handleToggleHabit}
+              onAddHabit={handleAddHabit}
+              onAddMultipleHabits={handleAddMultipleHabits}
+              onDeleteHabit={handleDeleteHabit}
+              onOpenApiKeyModal={() => setShowApiKeyModal(true)}
+            />
+          </>
+        )}
+
+        {/* ====================================================================
+            TAB 2: SMART ROADMAP & PLANNER VIEW
+            ==================================================================== */}
+        {activeTab === 'roadmap' && (
+          <SmartRoadmapPlanner
+            endGoal={gameState.endGoal}
+            currentDate={gameState.currentDate}
+            roadmap={gameState.roadmap}
+            onApplyRoadmap={(newRm) => {
+              handleApplyRoadmap(newRm);
+            }}
+            onAdvanceDay={() => handleAdvanceNextDay(1)}
+            onUpdateRoadmapMilestones={handleUpdateRoadmapMilestones}
+            onOpenApiKeyModal={() => setShowApiKeyModal(true)}
+            apiKeyInfo={apiKeyInfo}
+          />
+        )}
+
+        {/* ====================================================================
+            TAB 3: KEBIASAAN BAIK (GOOD HABITS) VIEW
+            ==================================================================== */}
+        {activeTab === 'habits' && (
+          <GoodHabitsSection
+            habits={gameState.habits}
+            endGoalTitle={gameState.endGoal?.title}
+            onToggleHabit={handleToggleHabit}
+            onAddHabit={handleAddHabit}
+            onAddMultipleHabits={handleAddMultipleHabits}
+            onDeleteHabit={handleDeleteHabit}
+            onOpenApiKeyModal={() => setShowApiKeyModal(true)}
+          />
+        )}
       </main>
 
-      {/* Minimal Footer */}
-      <footer className="border-t border-slate-200/70 bg-white py-4 text-center text-xs text-slate-400">
-        Game of Life • Smart Roadmap, Time &amp; Duration Planner • React (Vite) + Tailwind CSS • LocalStorage Persistence
+      {/* Minimal Footer with subtle Safe Reset trigger */}
+      <footer className="border-t border-slate-200/70 bg-white py-4">
+        <div className="mx-auto flex max-w-5xl flex-col items-center justify-between gap-2 px-4 text-xs text-slate-400 sm:flex-row sm:px-6 lg:px-8">
+          <span>
+            Game of Life • Personal Gamification, Good Habits &amp; AI Roadmap Planner
+          </span>
+          {!showConfirmResetModal ? (
+            <button
+              type="button"
+              onClick={() => setShowConfirmResetModal(true)}
+              className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-rose-600"
+            >
+              <RotateCcw className="h-3 w-3" />
+              Reset Data
+            </button>
+          ) : (
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-semibold text-rose-600">
+                Yakin reset seluruh data?
+              </span>
+              <button
+                type="button"
+                onClick={handleResetAllData}
+                className="rounded bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white"
+              >
+                Ya, Reset
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowConfirmResetModal(false)}
+                className="rounded border border-slate-200 px-2 py-0.5 text-[11px] text-slate-600"
+              >
+                Batal
+              </button>
+            </div>
+          )}
+        </div>
       </footer>
     </div>
   );
