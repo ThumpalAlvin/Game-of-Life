@@ -1,34 +1,23 @@
-# Game of Life — AI Roadmap Planner & Good Habits Dashboard
+# Game of Life — AI Roadmap Planner, Expandable Quests & Good Habits
 
-Aplikasi web **Personal Gamification, Good Habits Builder & Long-Term AI Roadmap Planner (Game of Life)** yang dibangun menggunakan **React (Vite)**, **Tailwind CSS**, **Gemini AI**, dan **pdfjs-dist** dengan penyimpanan penuh di `localStorage` (tanpa backend).
+Aplikasi web **Personal Gamification, Good Habits Builder & Expandable AI Roadmap Planner (Game of Life)** yang dibangun menggunakan **React (Vite)**, **Tailwind CSS**, **Gemini AI**, dan **pdfjs-dist** dengan penyimpanan penuh di `localStorage` (tanpa backend).
 
 ## Fitur Utama
 
-1. **Clean Top Navbar & Pop-up Gemini API Key**
-   - Navigasi bersih dengan 3 tab utama: **🏠 Dashboard**, **🗺️ Smart Roadmap & Planner**, dan **🌱 Kebiasaan (Good Habits)**.
-   - Tombol **🔑 AI Key** di Navbar membuka jendela pop-up untuk menyimpan **Gemini API Key** di `localStorage` browser secara aman.
+1. **Rincian Misi Bertingkat yang Bisa Dibuka-Tutup (Expandable Quest Details — 0 Token)**
+   - Setiap misi harian pada **Daily Quests** maupun **Roadmap Planner** memiliki struktur data lengkap:
+     - `title`: Judul misi harian yang jelas.
+     - `xp` & `estimatedMinutes`: Bobot XP dan estimasi durasi pengerjaan.
+     - `objective`: Tujuan spesifik sesi tersebut dan target output nyata.
+     - `steps`: Array berisi **2–4 langkah kerja mikro (`sub-tasks`)** berurutan dengan `{ id, text, completed: false }` yang bisa dicentang satu per satu dan tersimpan di `localStorage`.
+     - `keyConcepts`: Array kata kunci/topik teknis utama dari PDF atau topik roadmap yang dipraktikkan.
 
-2. **Gemini AI Concrete Curriculum & Unlimited Duration (3–5+ Bulan Tanpa Limit)** (`src/components/SmartRoadmapPlanner.jsx`)
-   - Menggunakan Gemini AI (`gemini-3.8-flash` / `gemini-2.5-flash`) untuk menyusun langkah belajar yang **konkret, spesifik, dan memiliki indikator angka terukur (`Target Terukur / KPI`)** baik pada setiap fase Anak Tangga (Milestones) maupun setiap Misi Harian.
-   - **Tanpa Batas Durasi Maksimum**: Mendukung jadwal jangka panjang seperti **3 Bulan (90 Hari)**, **4 Bulan (120 Hari)**, **5 Bulan (150 Hari)**, **6 Bulan (180 Hari)**, atau jumlah hari bebas sesuai keinginan pengguna.
-   - Mendukung upload silabus `.pdf` (ekstraksi teks di browser dengan `pdfjs-dist`), pemilihan hari belajar aktif (`Senin–Minggu`), perlindungan **Rest / Recovery Day**, serta **Safe Local Fallback** (0 token) jika tanpa API key.
+2. **Hierarki Lengkap di Halaman Roadmap Planner (`Anak Tangga → Hari → Daftar Misi → Objective & Steps`)**
+   - Pada tab **🗺️ Smart Roadmap & Planner**, pengguna dapat membuka-tutup (*expand/collapse*) setiap **Anak Tangga (Milestone)** untuk melihat daftar **Hari Belajar Aktif / Rest Day**, membuka daftar **Misi Harian** di hari tersebut, hingga melihat dan mencentang rincian **Objective, Key Concepts, dan Steps** tanpa memanggil API (0 token).
 
-3. **Fitur Kebiasaan Baik (Good Habits Builder)** (`src/components/GoodHabitsSection.jsx`)
-   - Membangun rutinitas positif harian dengan target terukur, bobot XP, **Streak per Kebiasaan**, dan **Rekor Streak Tertinggi**.
-   - Dilengkapi tombol **✨ Saran Kebiasaan AI** yang menggunakan Gemini AI untuk merekomendasikan kebiasaan harian konkret yang selaras dengan Tujuan Akhir pengguna.
+3. **One-Shot Gemini AI Generator & Fallback Lokal Lengkap**
+   -Mendukung durasi jangka panjang tanpa batas maksimum (3–5+ bulan / 90–150+ hari atau bebas).
+   - Apabila pengguna memakai mode manual atau PDF kosong (tanpa API key), aplikasi otomatis membuatkan template `objective`, `keyConcepts`, dan `2–3 steps` dasar pada setiap misi.
 
-4. **Core Gamification Dashboard**
-   - **End Goal Card** (`src/components/EndGoalCard.jsx`): Menampilkan dan mengedit 1 Tujuan Akhir aktif.
-   - **Player Stats & Daily Strike** (`src/components/PlayerStatsSection.jsx`): Perhitungan Level otomatis setiap kelipatan `100 XP`, visual progress bar XP, dan penghitung **Daily Strike**.
-   - **Daily Quests List** (`src/components/DailyQuestsSection.jsx`): Daftar misi harian lengkap dengan target terukur (`🎯`), estimasi menit (`⏱️`), bobot XP (`⚡`), form tambah misi spesifik, dan tombol pindah ke hari berikutnya.
-
-## Cara Menjalankan Proyek
-
-### Opsi 1: Langsung Buka di Browser (Tanpa Install Node.js)
-Klik 2x file [`buka-aplikasi.html`](./buka-aplikasi.html) untuk langsung menjalankan aplikasi di browser.
-
-### Opsi 2: Server Development Vite
-```bash
-npm install
-npm run dev
-```
+4. **Fitur Kebiasaan Baik (Good Habits Builder)**
+   - Membangun rutinitas positif harian dengan target terukur, bobot XP, **Streak per Kebiasaan**, dan rekomendasi kebiasaan via Gemini AI.

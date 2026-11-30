@@ -4,7 +4,6 @@ import {
   Square,
   Zap,
   Trash2,
-  Sparkles,
   Award,
   Clock,
   Coffee,
@@ -13,7 +12,12 @@ import {
   Target,
   X,
   Map,
+  ChevronDown,
+  ChevronUp,
+  ListChecks,
+  Tag,
 } from 'lucide-react';
+import { normalizeQuest } from '../utils/questDetails';
 
 const CATEGORY_STYLES = {
   Intelligence: 'bg-indigo-50 text-indigo-700 ring-indigo-200/60',
@@ -27,19 +31,35 @@ const CATEGORY_STYLES = {
 export default function DailyQuestsSection({
   quests,
   onToggleQuest,
+  onToggleQuestStep,
   onAddQuest,
   onDeleteQuest,
-  hasStrikeToday,
   roadmap = null,
   onAdvanceDay = null,
   onOpenRoadmapTab = null,
 }) {
+  // Track which quest cards are expanded to show objective, keyConcepts & steps
+  const [expandedQuestIds, setExpandedQuestIds] = useState(() => {
+    const firstId = quests?.[0]?.id;
+    return firstId ? { [firstId]: true } : {};
+  });
+
+  // Add manual quest form state
   const [showAddModal, setShowAddModal] = useState(false);
   const [title, setTitle] = useState('');
-  const [measurableTarget, setMeasurableTarget] = useState('');
+  const [objective, setObjective] = useState('');
+  const [stepsText, setStepsText] = useState('');
+  const [conceptsText, setConceptsText] = useState('');
   const [xp, setXp] = useState(30);
   const [estimatedMinutes, setEstimatedMinutes] = useState(30);
   const [category, setCategory] = useState('Intelligence');
+
+  const toggleExpandQuest = (questId) => {
+    setExpandedQuestIds((prev) => ({
+      ...prev,
+      [questId]: !prev[questId],
+    }));
+  };
 
   const completedCount = quests.filter((q) => q.completed).length;
   const totalCount = quests.length;
@@ -66,17 +86,31 @@ export default function DailyQuestsSection({
   const handleCreateQuest = (e) => {
     e.preventDefault();
     if (!title.trim()) return;
+
+    const customSteps = stepsText
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const customConcepts = conceptsText
+      .split(',')
+      .map((c) => c.trim())
+      .filter(Boolean);
+
     onAddQuest({
       title: title.trim(),
-      measurableTarget:
-        measurableTarget.trim() ||
-        `Target Terukur: Selesaikan dalam ${estimatedMinutes || 30} menit fokus penuh.`,
+      objective: objective.trim(),
+      steps: customSteps,
+      keyConcepts: customConcepts,
       xp: Math.max(5, Number(xp) || 30),
       estimatedMinutes: Math.max(5, Number(estimatedMinutes) || 30),
       category,
     });
+
     setTitle('');
-    setMeasurableTarget('');
+    setObjective('');
+    setStepsText('');
+    setConceptsText('');
     setShowAddModal(false);
   };
 
@@ -114,8 +148,8 @@ export default function DailyQuestsSection({
           </div>
           <p className="mt-1 text-xs text-slate-500">
             {currentRoadmapDay
-              ? `Fokus Hari ke-${currentDayNum} (${currentRoadmapDay.dayName}): ${currentRoadmapDay.milestoneTitle}`
-              : 'Selesaikan langkah-langkah terukur hari ini untuk meraih XP dan menjaga Daily Strike.'}
+              ? `Fokus Hari ke-${currentDayNum} (${currentRoadmapDay.dayName}): ${currentRoadmapDay.milestoneTitle} • Klik kartu misi untuk membuka rincian Objective & Steps.`
+              : 'Klik pada kartu misi untuk melihat rincian Objective, Key Concepts, dan mencentang langkah kerja mikro (Steps).'}
           </p>
         </div>
 
@@ -145,7 +179,7 @@ export default function DailyQuestsSection({
               type="button"
               onClick={onAdvanceDay}
               className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-bold text-white shadow-sm transition hover:bg-indigo-600"
-              title="Pindah ke jadwal hari berikutnya"
+              title="Pindah ke jadwal hari berikutnya (0 token)"
             >
               <FastForward className="h-3.5 w-3.5" />
               Hari Berikutnya
@@ -161,78 +195,95 @@ export default function DailyQuestsSection({
           className="mt-5 space-y-3.5 rounded-xl border border-indigo-100 bg-indigo-50/30 p-4 sm:p-5"
         >
           <h3 className="text-xs font-bold uppercase tracking-wider text-indigo-900">
-            ➕ Tambah Misi Harian Spesifik
+            ➕ Tambah Misi Harian Baru (Otomatis Membuat Objective &amp; Steps Jika Dikosongkan)
           </h3>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-semibold text-slate-700">
-                Langkah / Misi Konkret <span className="text-rose-500">*</span>
+                Judul Misi Harian <span className="text-rose-500">*</span>
               </label>
               <input
                 type="text"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="Contoh: Kerjakan 3 Latihan Asynchronous JavaScript"
+                placeholder="Contoh: Implementasi Autentikasi JWT & Middleware"
                 className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500"
                 autoFocus
               />
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-700">
-                Target Terukur (Indikator Selesai)
+                Objective (Tujuan &amp; Target Output Nyata)
               </label>
               <input
                 type="text"
-                value={measurableTarget}
-                onChange={(e) => setMeasurableTarget(e.target.value)}
-                placeholder="Contoh: 3 fungsi berjalan tanpa bug & lulus uji input"
+                value={objective}
+                onChange={(e) => setObjective(e.target.value)}
+                placeholder="Opsional (otomatis dibuat jika kosong)"
                 className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500"
               />
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-semibold text-slate-700">
-                Estimasi Durasi (Menit)
+                Langkah Kerja Mikro / Steps (1 baris = 1 langkah, opsional)
               </label>
-              <input
-                type="number"
-                min={5}
-                max={480}
-                value={estimatedMinutes}
-                onChange={(e) => setEstimatedMinutes(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-900"
+              <textarea
+                rows={2}
+                value={stepsText}
+                onChange={(e) => setStepsText(e.target.value)}
+                placeholder={'Buat endpoint login\nVerifikasi token di middleware\nUji dengan 2 skenario request'}
+                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs text-slate-900 outline-none focus:border-indigo-500"
               />
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-700">
-                Bobot XP
+                Key Concepts (Pisahkan dengan koma, opsional)
               </label>
               <input
-                type="number"
-                min={5}
-                max={500}
-                value={xp}
-                onChange={(e) => setXp(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-900"
+                type="text"
+                value={conceptsText}
+                onChange={(e) => setConceptsText(e.target.value)}
+                placeholder="Contoh: JWT, Middleware, REST Security"
+                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs text-slate-900 outline-none focus:border-indigo-500"
               />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                Kategori Atribut
-              </label>
-              <select
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800"
-              >
-                <option value="Intelligence">Intelligence</option>
-                <option value="Discipline">Discipline</option>
-                <option value="Wisdom">Wisdom</option>
-                <option value="Vitality">Vitality</option>
-                <option value="Custom">Custom</option>
-              </select>
+              <div className="mt-2 grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600">Menit</label>
+                  <input
+                    type="number"
+                    min={5}
+                    value={estimatedMinutes}
+                    onChange={(e) => setEstimatedMinutes(e.target.value)}
+                    className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600">XP</label>
+                  <input
+                    type="number"
+                    min={5}
+                    value={xp}
+                    onChange={(e) => setXp(e.target.value)}
+                    className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600">Kategori</label>
+                  <select
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value)}
+                    className="mt-0.5 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                  >
+                    <option value="Intelligence">Intelligence</option>
+                    <option value="Discipline">Discipline</option>
+                    <option value="Wisdom">Wisdom</option>
+                    <option value="Vitality">Vitality</option>
+                  </select>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -282,128 +333,241 @@ export default function DailyQuestsSection({
         </div>
       )}
 
-      {/* Quests List */}
+      {/* Expandable Quests List */}
       {quests.length === 0 ? (
         <div className="my-8 rounded-xl border border-dashed border-slate-200 bg-slate-50/50 p-8 text-center">
           <p className="text-sm font-medium text-slate-600">
             Belum ada misi harian di daftar ini.
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            Klik tombol <strong>Tambah Misi</strong> di atas atau buka menu <strong>Smart Roadmap &amp; Planner</strong> di Navbar untuk men-generate kurikulum harian dengan Gemini AI.
+            Klik tombol <strong>Tambah Misi</strong> di atas atau buka menu <strong>Smart Roadmap &amp; Planner</strong> di Navbar untuk men-generate kurikulum harian.
           </p>
         </div>
       ) : (
-        <ul className="mt-5 space-y-3">
-          {quests.map((quest) => {
+        <ul className="mt-5 space-y-3.5">
+          {quests.map((rawQuest) => {
+            const quest = normalizeQuest(rawQuest);
+            const isExpanded = Boolean(expandedQuestIds[quest.id]);
             const badgeStyle =
               CATEGORY_STYLES[quest.category] ||
               'bg-slate-100 text-slate-700 ring-slate-200';
+            const steps = Array.isArray(quest.steps) ? quest.steps : [];
+            const completedStepsCount = steps.filter((s) => s.completed).length;
+            const keyConcepts = Array.isArray(quest.keyConcepts)
+              ? quest.keyConcepts
+              : [];
 
             return (
               <li
                 key={quest.id}
-                className={`group flex items-center justify-between gap-3 rounded-xl border p-4 transition-all duration-200 ${
+                className={`rounded-xl border transition-all duration-200 ${
                   quest.completed
-                    ? 'border-emerald-200/90 bg-emerald-50/40'
+                    ? 'border-emerald-200/90 bg-emerald-50/30'
                     : quest.isOptional
-                    ? 'border-sky-200/90 bg-sky-50/30 hover:border-sky-300'
-                    : 'border-slate-200/90 bg-white hover:border-indigo-200 hover:bg-slate-50/60'
+                    ? 'border-sky-200/90 bg-sky-50/20'
+                    : 'border-slate-200/90 bg-white hover:border-indigo-200'
                 }`}
               >
-                <label
-                  htmlFor={`quest-check-${quest.id}`}
-                  className="flex flex-1 cursor-pointer items-start gap-3.5 select-none"
-                >
-                  <input
-                    id={`quest-check-${quest.id}`}
-                    type="checkbox"
-                    checked={quest.completed}
-                    onChange={() => onToggleQuest(quest.id)}
-                    className="sr-only"
-                  />
-                  <span
-                    className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md transition-colors ${
-                      quest.completed
-                        ? 'text-emerald-600'
-                        : 'text-slate-400 group-hover:text-indigo-600'
-                    }`}
-                  >
-                    {quest.completed ? (
-                      <CheckSquare className="h-5 w-5 fill-emerald-600 text-white" />
-                    ) : (
-                      <Square className="h-5 w-5" />
-                    )}
-                  </span>
-
-                  <div className="flex-1">
-                    <p
-                      className={`text-sm font-bold leading-snug transition-colors sm:text-base ${
+                {/* Top Row of Quest Card */}
+                <div className="flex items-start justify-between gap-3 p-4">
+                  <div className="flex flex-1 items-start gap-3.5">
+                    {/* Main Quest Completion Checkbox */}
+                    <button
+                      type="button"
+                      onClick={() => onToggleQuest(quest.id)}
+                      aria-label={`Tandai misi ${quest.title} selesai`}
+                      className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md transition-colors ${
                         quest.completed
-                          ? 'text-slate-500 line-through decoration-emerald-500/70'
-                          : 'text-slate-900'
+                          ? 'text-emerald-600'
+                          : 'text-slate-400 hover:text-indigo-600'
                       }`}
                     >
-                      {quest.title}
-                    </p>
+                      {quest.completed ? (
+                        <CheckSquare className="h-5 w-5 fill-emerald-600 text-white" />
+                      ) : (
+                        <Square className="h-5 w-5" />
+                      )}
+                    </button>
 
-                    {quest.measurableTarget && (
-                      <p className="mt-1 flex items-start gap-1.5 text-xs text-slate-600">
-                        <Target className="mt-0.5 h-3.5 w-3.5 shrink-0 text-indigo-600" />
-                        <span>{quest.measurableTarget}</span>
+                    {/* Clickable Area to Expand / Collapse Details */}
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => toggleExpandQuest(quest.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          toggleExpandQuest(quest.id);
+                        }
+                      }}
+                      className="flex-1 cursor-pointer select-none"
+                    >
+                      <p
+                        className={`text-sm font-bold leading-snug transition-colors sm:text-base ${
+                          quest.completed
+                            ? 'text-slate-500 line-through decoration-emerald-500/70'
+                            : 'text-slate-900'
+                        }`}
+                      >
+                        {quest.title}
                       </p>
-                    )}
 
-                    <div className="mt-2 flex flex-wrap items-center gap-2">
-                      {quest.category && (
-                        <span
-                          className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset ${badgeStyle}`}
-                        >
-                          {quest.category}
-                        </span>
-                      )}
-                      {quest.estimatedMinutes && (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
-                          <Clock className="h-3 w-3 text-slate-500" />
-                          {quest.estimatedMinutes} Menit
-                        </span>
-                      )}
-                      {quest.isOptional && (
-                        <span className="inline-flex items-center rounded-md bg-sky-100 px-2 py-0.5 text-[11px] font-semibold text-sky-800">
-                          Opsional (Rest Day)
-                        </span>
-                      )}
-                      {quest.completed && (
-                        <span className="text-[11px] font-semibold text-emerald-700">
-                          ✓ Selesai (+{quest.xp} XP diperoleh)
-                        </span>
-                      )}
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        {quest.category && (
+                          <span
+                            className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset ${badgeStyle}`}
+                          >
+                            {quest.category}
+                          </span>
+                        )}
+                        {quest.estimatedMinutes && (
+                          <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
+                            <Clock className="h-3 w-3 text-slate-500" />
+                            {quest.estimatedMinutes} Menit
+                          </span>
+                        )}
+                        {steps.length > 0 && (
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                              completedStepsCount === steps.length
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-indigo-50 text-indigo-700'
+                            }`}
+                          >
+                            <ListChecks className="h-3 w-3" />
+                            Steps: {completedStepsCount}/{steps.length}
+                          </span>
+                        )}
+                        {quest.isOptional && (
+                          <span className="inline-flex items-center rounded-md bg-sky-100 px-2 py-0.5 text-[11px] font-semibold text-sky-800">
+                            Opsional (Rest Day)
+                          </span>
+                        )}
+                        {quest.completed && (
+                          <span className="text-[11px] font-semibold text-emerald-700">
+                            ✓ Misi Selesai (+{quest.xp} XP)
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
-                </label>
 
-                <div className="flex shrink-0 items-center gap-2">
-                  {/* XP Weight Badge */}
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-bold transition-colors ${
-                      quest.completed
-                        ? 'bg-emerald-100/80 text-emerald-800'
-                        : 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-100'
-                    }`}
-                  >
-                    <Zap className="h-3.5 w-3.5" />+{quest.xp} XP
-                  </span>
+                  {/* Right Controls: XP Badge, Expand Toggle, Delete */}
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-bold ${
+                        quest.completed
+                          ? 'bg-emerald-100/80 text-emerald-800'
+                          : 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-100'
+                      }`}
+                    >
+                      <Zap className="h-3.5 w-3.5" />+{quest.xp} XP
+                    </span>
 
-                  {/* Remove Quest Button */}
-                  <button
-                    type="button"
-                    onClick={() => onDeleteQuest(quest.id)}
-                    title="Hapus misi ini"
-                    aria-label={`Hapus misi ${quest.title}`}
-                    className="rounded-lg p-1.5 text-slate-400 opacity-75 transition hover:bg-rose-50 hover:text-rose-600 group-hover:opacity-100"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleExpandQuest(quest.id)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-600 transition hover:bg-slate-100"
+                      title={isExpanded ? 'Tutup rincian misi' : 'Buka rincian misi'}
+                    >
+                      <span className="hidden sm:inline">
+                        {isExpanded ? 'Tutup' : 'Detail'}
+                      </span>
+                      {isExpanded ? (
+                        <ChevronUp className="h-3.5 w-3.5" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onDeleteQuest(quest.id)}
+                      title="Hapus misi ini"
+                      className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
+
+                {/* Expandable Detail Panel (Objective, Key Concepts & Micro Steps Checklist) */}
+                {isExpanded && (
+                  <div className="border-t border-slate-200/70 bg-slate-50/70 px-4 py-3.5 sm:px-5">
+                    {/* 1. Objective */}
+                    <div className="rounded-xl border border-slate-200/80 bg-white p-3">
+                      <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-indigo-700">
+                        <Target className="h-3.5 w-3.5" />
+                        Objective &amp; Target Output Sesi Ini
+                      </p>
+                      <p className="mt-1 text-xs leading-relaxed text-slate-700">
+                        {quest.objective}
+                      </p>
+                    </div>
+
+                    {/* 2. Key Concepts */}
+                    {keyConcepts.length > 0 && (
+                      <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500">
+                          <Tag className="h-3 w-3 text-indigo-600" />
+                          Key Concepts:
+                        </span>
+                        {keyConcepts.map((concept, idx) => (
+                          <span
+                            key={`${quest.id}-kc-${idx}`}
+                            className="rounded-md border border-indigo-200/80 bg-indigo-50/80 px-2 py-0.5 text-[11px] font-semibold text-indigo-800"
+                          >
+                            {concept}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* 3. Actionable Micro Steps Checklist */}
+                    {steps.length > 0 && (
+                      <div className="mt-3">
+                        <p className="mb-2 flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                          <span>Langkah Kerja Mikro (Sub-Tasks Checklist)</span>
+                          <span>
+                            {completedStepsCount} / {steps.length} Selesai
+                          </span>
+                        </p>
+                        <ul className="space-y-1.5">
+                          {steps.map((step, sIdx) => (
+                            <li
+                              key={step.id || sIdx}
+                              className={`flex items-start gap-2.5 rounded-lg border px-3 py-2 text-xs transition ${
+                                step.completed
+                                  ? 'border-emerald-200 bg-emerald-50/60 text-slate-500 line-through'
+                                  : 'border-slate-200 bg-white text-slate-800 hover:border-indigo-200'
+                              }`}
+                            >
+                              <input
+                                id={`step-${quest.id}-${step.id}`}
+                                type="checkbox"
+                                checked={Boolean(step.completed)}
+                                onChange={() =>
+                                  onToggleQuestStep &&
+                                  onToggleQuestStep(quest.id, step.id)
+                                }
+                                className="mt-0.5 h-4 w-4 cursor-pointer rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                              />
+                              <label
+                                htmlFor={`step-${quest.id}-${step.id}`}
+                                className="flex-1 cursor-pointer select-none leading-relaxed"
+                              >
+                                <strong className="font-semibold text-slate-600">
+                                  Langkah {sIdx + 1}:
+                                </strong>{' '}
+                                {step.text}
+                              </label>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                )}
               </li>
             );
           })}

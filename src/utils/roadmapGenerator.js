@@ -1,21 +1,29 @@
 /**
  * Smart Roadmap, Long-Term Schedule & Concrete AI Generator
- * - Supports unlimited durationDays (3 months / 90 days, 5 months / 150 days, 365+ days).
- * - Uses Gemini API key from .env or localStorage to generate concrete, measurable steps & KPIs.
- * - Includes on-demand Gemini AI Habit Recommender and Daily Quest Refiner.
- * - Includes Safe Local Fallback Generator when no API key is configured.
+ * - Produces detailed quests with:
+ *   title, xp, estimatedMinutes, objective, steps (2-4 micro tasks with {id, text, completed:false}), and keyConcepts.
+ * - Supports unlimited durationDays (3-5+ months or any custom duration).
+ * - Strictly 1x API call on Generate; 0 tokens on reload, expanding quest details, or advancing days.
+ * - Full deterministic Local Fallback with rich objective, 2-3 steps, and keyConcepts when no API key or empty PDF.
  */
 
-import { addDaysISO, formatDateISO } from './gamification';
+import { addDaysISO, formatDateISO } from './gamification.js';
 import {
   getDayNameFromISO,
   isDateActiveStudyDay,
-} from './durationEstimator';
-import { extractCandidateTopics } from './pdfParser';
+} from './durationEstimator.js';
+import {
+  extractCandidateTopics,
+  extractKeyConceptsFromText,
+} from './pdfParser.js';
+import {
+  buildFallbackQuestDetail,
+  deriveConceptsFromTitle,
+  normalizeSteps,
+} from './questDetails.js';
 
 export const LOCAL_API_KEY_STORAGE = 'game_of_life_gemini_api_key_v1';
 
-// Ordered list of Gemini models to try so every user API key works reliably
 const GEMINI_MODELS = ['gemini-3.8-flash', 'gemini-2.5-flash'];
 
 /**
@@ -116,57 +124,70 @@ async function callGeminiJson(apiKey, prompt, temperature = 0.35) {
 }
 
 /**
- * Returns default starter milestones with concrete measurable outcomes.
+ * Returns default starter milestones with concrete measurable outcomes and keyConcepts.
  */
-export function getDefaultMilestones(endGoalTitle = '', extractedTopics = []) {
+export function getDefaultMilestones(endGoalTitle = '', extractedTopics = [], pdfConcepts = []) {
   if (Array.isArray(extractedTopics) && extractedTopics.length >= 2) {
-    return extractedTopics.map((topic, idx) => ({
-      id: `ms-${idx + 1}`,
-      title: topic,
-      description: `Menguasai konsep teknis, studi kasus, dan latihan terukur pada topik "${topic}".`,
-      measurableOutcome: `Target Terukur: 1 rangkuman utuh + minimal 3 latihan/implementasi "${topic}" selesai 100%.`,
-    }));
+    return extractedTopics.map((topic, idx) => {
+      const topicConcepts = deriveConceptsFromTitle(topic, 4);
+      const mergedConcepts = [
+        ...topicConcepts,
+        ...(pdfConcepts || []).slice(idx * 2, idx * 2 + 3),
+      ].slice(0, 4);
+      return {
+        id: `ms-${idx + 1}`,
+        title: topic,
+        description: `Menguasai konsep teknis, studi kasus, dan latihan terukur pada topik "${topic}".`,
+        measurableOutcome: `Target Terukur: 1 rangkuman utuh + minimal 3 latihan/implementasi "${topic}" selesai 100%.`,
+        keyConcepts: mergedConcepts.length > 0 ? mergedConcepts : ['Konsep Inti', 'Praktik Terukur'],
+      };
+    });
   }
 
   const cleanGoal = (endGoalTitle || 'Tujuan Akhir Utama').trim();
+  const goalConcepts = deriveConceptsFromTitle(cleanGoal, 4);
+
   return [
     {
       id: 'ms-1',
       title: `Fase 1: Fondasi, Pemetaan Kurikulum & Setup — ${cleanGoal}`,
       description: 'Menyiapkan seluruh tools, memahami kerangka dasar, dan menyelesaikan latihan fundamental.',
       measurableOutcome: 'Target Terukur: Lingkungan kerja siap 100% + 5 konsep dasar terdokumentasi & teruji.',
+      keyConcepts: goalConcepts.length > 0 ? goalConcepts : ['Setup Lingkungan', 'Konsep Fundamental', 'Alur Kerja'],
     },
     {
       id: 'ms-2',
       title: 'Fase 2: Penguasaan Komponen Inti & Latihan Terstruktur',
       description: 'Mempelajari mekanisme inti secara mendalam melalui latihan harian yang terukur.',
       measurableOutcome: 'Target Terukur: Menyelesaikan minimal 10 latihan terarah & 1 mini-prototype berfungsi.',
+      keyConcepts: ['Arsitektur Inti', 'Modularisasi', 'Best Practices'],
     },
     {
       id: 'ms-3',
       title: 'Fase 3: Implementasi Proyek Nyata & Pemecahan Masalah',
       description: 'Membangun studi kasus/proyek nyata dari awal hingga berjalan sesuai standar.',
       measurableOutcome: 'Target Terukur: 1 proyek portofolio utama selesai dengan fitur inti berjalan tanpa bug.',
+      keyConcepts: ['Studi Kasus', 'Debugging', 'Integrasi Sistem'],
     },
     {
       id: 'ms-4',
       title: 'Fase 4: Evaluasi, Pengujian Akhir & Finalisasi Target',
       description: 'Melakukan pengujian menyeluruh, refactoring/perbaikan, dan merampungkan Tujuan Akhir.',
       measurableOutcome: 'Target Terukur: Seluruh checklist evaluasi akhir lulus 100% & siap dipublikasikan.',
+      keyConcepts: ['Testing & QA', 'Optimasi', 'Deployment'],
     },
   ];
 }
 
 /**
  * Distributes a list of milestones across 1..durationDays with explicit startDay and endDay ranges.
- * Works for any durationDays (14, 90, 150, 365, etc. — no limit!).
  */
-export function distributeMilestonesAcrossDays(rawMilestones, durationDays) {
+export function distributeMilestonesAcrossDays(rawMilestones, durationDays, pdfConcepts = []) {
   const safeDuration = Math.max(1, Number(durationDays) || 14);
   const validList =
     Array.isArray(rawMilestones) && rawMilestones.length > 0
       ? rawMilestones.filter((m) => m && m.title && m.title.trim())
-      : getDefaultMilestones();
+      : getDefaultMilestones('', [], pdfConcepts);
 
   const count = validList.length;
   const distributed = [];
@@ -175,6 +196,14 @@ export function distributeMilestonesAcrossDays(rawMilestones, durationDays) {
     const startDay = Math.floor((i * safeDuration) / count) + 1;
     const nextStart = Math.floor(((i + 1) * safeDuration) / count) + 1;
     const endDay = Math.max(startDay, Math.min(safeDuration, nextStart - 1));
+
+    const itemConcepts =
+      Array.isArray(validList[i].keyConcepts) && validList[i].keyConcepts.length > 0
+        ? validList[i].keyConcepts
+        : [
+            ...deriveConceptsFromTitle(validList[i].title, 3),
+            ...(pdfConcepts || []).slice(i * 2, i * 2 + 2),
+          ].slice(0, 4);
 
     distributed.push({
       id: validList[i].id || `ms-${i + 1}`,
@@ -188,6 +217,7 @@ export function distributeMilestonesAcrossDays(rawMilestones, durationDays) {
         `Target Terukur: Tuntaskan seluruh sub-modul & deliverable Tahap ${i + 1} sebelum Hari ke-${
           i === count - 1 ? safeDuration : endDay
         }.`,
+      keyConcepts: itemConcepts.length > 0 ? itemConcepts : ['Konsep Teknis', 'Implementasi'],
       subModules: Array.isArray(validList[i].subModules)
         ? validList[i].subModules
         : [],
@@ -200,7 +230,8 @@ export function distributeMilestonesAcrossDays(rawMilestones, durationDays) {
 }
 
 /**
- * Builds concrete, quantified active-day quests using a milestone and its specific subModule (if available from Gemini AI).
+ * Builds rich, expandable active-day quests with:
+ * title, xp, estimatedMinutes, objective, steps (2-4 actionable sub-tasks), and keyConcepts.
  */
 function buildActiveDayQuests({
   dayNumber,
@@ -208,13 +239,13 @@ function buildActiveDayQuests({
   dailyMinutes,
   activeDayIndexInMilestone,
   totalActiveDaysInMilestone,
+  pdfConcepts = [],
 }) {
   const totalMins = Math.max(15, Number(dailyMinutes) || 60);
   const subModules = Array.isArray(milestone.subModules)
     ? milestone.subModules
     : [];
 
-  // Pick the concrete subModule corresponding to this day's progress inside the milestone
   let subMod = null;
   if (subModules.length > 0) {
     const ratio =
@@ -231,20 +262,55 @@ function buildActiveDayQuests({
   const sessionNumber = activeDayIndexInMilestone;
   const subTopicTitle = subMod?.topic
     ? subMod.topic
-    : `${milestone.title} (Bagian #${sessionNumber})`;
+    : `${milestone.title} (Sesi #${sessionNumber})`;
+
+  // Resolve keyConcepts from subModule -> milestone -> PDF -> title
+  const baseConcepts =
+    Array.isArray(subMod?.keyConcepts) && subMod.keyConcepts.length > 0
+      ? subMod.keyConcepts
+      : Array.isArray(milestone.keyConcepts) && milestone.keyConcepts.length > 0
+      ? milestone.keyConcepts
+      : [
+          ...deriveConceptsFromTitle(subTopicTitle, 3),
+          ...(pdfConcepts || []).slice(0, 2),
+        ];
+  const resolvedConcepts = baseConcepts.slice(0, 5);
 
   if (totalMins <= 35) {
     const m1 = Math.round(totalMins * 0.6);
     const m2 = Math.max(5, totalMins - m1);
+    const q1Id = `rm-d${dayNumber}-q1`;
+    const q2Id = `rm-d${dayNumber}-q2`;
+
+    const q1Fallback = buildFallbackQuestDetail({
+      questId: q1Id,
+      type: 'study',
+      topic: subTopicTitle,
+      minutes: m1,
+      concepts: resolvedConcepts,
+    });
+
+    const q2Fallback = buildFallbackQuestDetail({
+      questId: q2Id,
+      type: 'practice',
+      topic: subTopicTitle,
+      minutes: m2,
+      concepts: resolvedConcepts,
+    });
+
     return [
       {
-        id: `rm-d${dayNumber}-q1`,
+        id: q1Id,
         title: subMod?.studyAction
           ? `${subMod.studyAction} — [${subTopicTitle}]`
-          : `Pelajari & Bedah Konsep: ${subTopicTitle} (${m1} Menit Fokus)`,
-        measurableTarget:
-          subMod?.measurableTarget ||
-          `Target Terukur: 1 catatan ringkasan konsep + minimal 2 contoh kasus dipahami.`,
+          : `Pelajari & Bedah Konsep: ${subTopicTitle}`,
+        objective: subMod?.studyObjective || q1Fallback.objective,
+        measurableTarget: subMod?.studyObjective || q1Fallback.objective,
+        steps:
+          Array.isArray(subMod?.studySteps) && subMod.studySteps.length >= 2
+            ? normalizeSteps(q1Id, subMod.studySteps)
+            : q1Fallback.steps,
+        keyConcepts: resolvedConcepts,
         estimatedMinutes: m1,
         xp: Math.max(20, Math.round(m1 * 1.2)),
         category: 'Intelligence',
@@ -254,13 +320,17 @@ function buildActiveDayQuests({
         milestoneId: milestone.id,
       },
       {
-        id: `rm-d${dayNumber}-q2`,
+        id: q2Id,
         title: subMod?.practiceDeliverable
           ? `${subMod.practiceDeliverable}`
           : `Latihan Terukur & Evaluasi Sesi #${sessionNumber}: ${subTopicTitle}`,
-        measurableTarget:
-          subMod?.reviewMetric ||
-          `Target Terukur: Selesaikan 1 output latihan nyata & cek 3 poin pemahaman.`,
+        objective: subMod?.practiceObjective || q2Fallback.objective,
+        measurableTarget: subMod?.practiceObjective || q2Fallback.objective,
+        steps:
+          Array.isArray(subMod?.practiceSteps) && subMod.practiceSteps.length >= 2
+            ? normalizeSteps(q2Id, subMod.practiceSteps)
+            : q2Fallback.steps,
+        keyConcepts: resolvedConcepts,
         estimatedMinutes: m2,
         xp: Math.max(15, Math.round(m2 * 1.2)),
         category: 'Discipline',
@@ -272,20 +342,59 @@ function buildActiveDayQuests({
     ];
   }
 
-  // >= 40 mins/day: 3 concrete, quantified quests (40% Deep Concept, 40% Concrete Deliverable, 20% Verification/Metric Check)
+  // >= 40 mins/day: 3 concrete, expandable quests (Study, Practice Deliverable, Review/Verification)
   const m1 = Math.round(totalMins * 0.4);
   const m2 = Math.round(totalMins * 0.4);
   const m3 = Math.max(10, totalMins - m1 - m2);
 
+  const q1Id = `rm-d${dayNumber}-q1`;
+  const q2Id = `rm-d${dayNumber}-q2`;
+  const q3Id = `rm-d${dayNumber}-q3`;
+
+  const q1Fallback = buildFallbackQuestDetail({
+    questId: q1Id,
+    type: 'study',
+    topic: subTopicTitle,
+    minutes: m1,
+    concepts: resolvedConcepts,
+    isContinuation: sessionNumber > 1,
+  });
+
+  const q2Fallback = buildFallbackQuestDetail({
+    questId: q2Id,
+    type: 'practice',
+    topic: subTopicTitle,
+    minutes: m2,
+    concepts: resolvedConcepts,
+  });
+
+  const q3Fallback = buildFallbackQuestDetail({
+    questId: q3Id,
+    type: 'review',
+    topic: subTopicTitle,
+    minutes: m3,
+    concepts: resolvedConcepts,
+  });
+
   return [
     {
-      id: `rm-d${dayNumber}-q1`,
+      id: q1Id,
       title: subMod?.studyAction
         ? `[Sesi #${sessionNumber}] ${subMod.studyAction}`
         : `[Sesi #${sessionNumber}] Pelajari Materi & Bedah Teknis: ${subTopicTitle}`,
-      measurableTarget:
+      objective:
+        subMod?.studyObjective ||
         subMod?.measurableTarget ||
-        `Target Terukur: Rangkum minimal 3-5 poin kunci dari "${subTopicTitle}" dalam ${m1} menit.`,
+        q1Fallback.objective,
+      measurableTarget:
+        subMod?.studyObjective ||
+        subMod?.measurableTarget ||
+        q1Fallback.objective,
+      steps:
+        Array.isArray(subMod?.studySteps) && subMod.studySteps.length >= 2
+          ? normalizeSteps(q1Id, subMod.studySteps)
+          : q1Fallback.steps,
+      keyConcepts: resolvedConcepts,
       estimatedMinutes: m1,
       xp: Math.max(25, Math.round(m1 * 1.1)),
       category: 'Intelligence',
@@ -295,14 +404,25 @@ function buildActiveDayQuests({
       milestoneId: milestone.id,
     },
     {
-      id: `rm-d${dayNumber}-q2`,
+      id: q2Id,
       title: subMod?.practiceDeliverable
         ? `[Praktik #${sessionNumber}] ${subMod.practiceDeliverable}`
-        : `[Praktik #${sessionNumber}] Eksekusi Latihan / Buat Output Konkret: ${subTopicTitle}`,
+        : `[Praktik #${sessionNumber}] Eksekusi Latihan & Output Konkret: ${subTopicTitle}`,
+      objective:
+        subMod?.practiceObjective ||
+        (subMod?.practiceDeliverable
+          ? `Menghasilkan output nyata: ${subMod.practiceDeliverable} selesai dan teruji dalam ${m2} menit.`
+          : q2Fallback.objective),
       measurableTarget:
-        subMod?.practiceDeliverable
-          ? `Output Terukur: ${subMod.practiceDeliverable} selesai 100% dalam ${m2} menit.`
-          : `Output Terukur: 1 latihan praktik / implementasi selesai dan berjalan baik.`,
+        subMod?.practiceObjective ||
+        (subMod?.practiceDeliverable
+          ? `Output Terukur: ${subMod.practiceDeliverable}`
+          : q2Fallback.objective),
+      steps:
+        Array.isArray(subMod?.practiceSteps) && subMod.practiceSteps.length >= 2
+          ? normalizeSteps(q2Id, subMod.practiceSteps)
+          : q2Fallback.steps,
+      keyConcepts: resolvedConcepts,
       estimatedMinutes: m2,
       xp: Math.max(25, Math.round(m2 * 1.25)),
       category: 'Discipline',
@@ -312,13 +432,23 @@ function buildActiveDayQuests({
       milestoneId: milestone.id,
     },
     {
-      id: `rm-d${dayNumber}-q3`,
+      id: q3Id,
       title: subMod?.reviewMetric
         ? `[Evaluasi #${sessionNumber}] ${subMod.reviewMetric}`
-        : `[Evaluasi #${sessionNumber}] Uji Pemahaman & Catat Progres Terukur (${subTopicTitle})`,
-      measurableTarget:
+        : `[Evaluasi #${sessionNumber}] Uji Pemahaman & Catat Progres (${subTopicTitle})`,
+      objective:
+        subMod?.reviewObjective ||
         subMod?.reviewMetric ||
-        `Target Terukur: Verifikasi hasil latihan hari ke-${dayNumber} & tulis 1 checklist perbaikan.`,
+        q3Fallback.objective,
+      measurableTarget:
+        subMod?.reviewObjective ||
+        subMod?.reviewMetric ||
+        q3Fallback.objective,
+      steps:
+        Array.isArray(subMod?.reviewSteps) && subMod.reviewSteps.length >= 2
+          ? normalizeSteps(q3Id, subMod.reviewSteps)
+          : q3Fallback.steps,
+      keyConcepts: resolvedConcepts,
       estimatedMinutes: m3,
       xp: Math.max(15, Math.round(m3 * 1.1)),
       category: 'Wisdom',
@@ -331,14 +461,26 @@ function buildActiveDayQuests({
 }
 
 /**
- * Builds the optional light quest for a Rest / Recovery Day.
+ * Builds the optional light quest for a Rest / Recovery Day with full expandable detail structure.
  */
 function buildRestDayQuests({ dayNumber, milestone }) {
+  const questId = `rm-d${dayNumber}-rest-q1`;
+  const detail = buildFallbackQuestDetail({
+    questId,
+    type: 'rest',
+    topic: milestone.title,
+    minutes: 15,
+    concepts: milestone.keyConcepts || deriveConceptsFromTitle(milestone.title),
+  });
+
   return [
     {
-      id: `rm-d${dayNumber}-rest-q1`,
-      title: `(Opsional — Rest Day) Review Ringan 10-15 Menit: Flashcard / Catatan "${milestone.title}"`,
-      measurableTarget: 'Opsional: Baca ulang 1 halaman catatan tanpa beban (Streak tetap aman!).',
+      id: questId,
+      title: `(Opsional — Rest Day) Review Ringan 10-15 Menit: "${milestone.title}"`,
+      objective: detail.objective,
+      measurableTarget: detail.objective,
+      steps: detail.steps,
+      keyConcepts: detail.keyConcepts,
       estimatedMinutes: 15,
       xp: 20,
       category: 'Vitality',
@@ -351,7 +493,7 @@ function buildRestDayQuests({ dayNumber, milestone }) {
 }
 
 /**
- * Assembles the full 1..durationDays schedule from distributed milestones (supports unlimited days: 90, 150, 365+).
+ * Assembles the full 1..durationDays schedule from distributed milestones.
  */
 function assembleScheduleFromMilestones({
   endGoalTitle,
@@ -363,6 +505,7 @@ function assembleScheduleFromMilestones({
   generatedMode,
   generatorMessage,
   pdfMeta,
+  pdfConcepts = [],
 }) {
   const safeDuration = Math.max(1, Number(durationDays) || 14);
   const safeDailyMinutes = Math.max(15, Number(dailyMinutes) || 60);
@@ -371,7 +514,6 @@ function assembleScheduleFromMilestones({
       ? activeDays
       : [1, 2, 3, 4, 5];
 
-  // Pre-count active days per milestone for smooth progression
   const milestoneActiveCounts = {};
   const milestoneCurrentActiveIdx = {};
   for (const m of milestones) {
@@ -414,6 +556,7 @@ function assembleScheduleFromMilestones({
             milestoneCurrentActiveIdx[activeMilestone.id] || 1,
           totalActiveDaysInMilestone:
             milestoneActiveCounts[activeMilestone.id] || 1,
+          pdfConcepts,
         })
       : buildRestDayQuests({
           dayNumber: d,
@@ -449,6 +592,7 @@ function assembleScheduleFromMilestones({
           pageCount: pdfMeta.pageCount,
           wordCount: pdfMeta.wordCount,
           isEmptyOrMinimal: pdfMeta.isEmptyOrMinimal,
+          extractedConcepts: pdfConcepts.slice(0, 15),
         }
       : null,
     milestones,
@@ -457,7 +601,7 @@ function assembleScheduleFromMilestones({
 }
 
 /**
- * Deterministic Local Fallback Generator (supports unlimited durationDays without any API token).
+ * Deterministic Local Fallback Generator (supports unlimited durationDays and generates full objective, steps, and keyConcepts).
  */
 export function generateLocalFallbackRoadmap({
   endGoalTitle,
@@ -467,21 +611,28 @@ export function generateLocalFallbackRoadmap({
   dailyMinutes = 60,
   durationDays = 90,
   startDateISO = formatDateISO(new Date()),
-  fallbackReason = 'Dibuat menggunakan Local Smart Generator (Mode Tanpa Token / Fallback Aman).',
+  fallbackReason = 'Dibuat menggunakan Local Smart Generator (lengkap dengan Objective, Steps & Key Concepts).',
 }) {
   const safeDuration = Math.max(1, Number(durationDays) || 90);
   const extractedTopics =
     pdfMeta && pdfMeta.text ? extractCandidateTopics(pdfMeta.text) : [];
+  const pdfConcepts =
+    pdfMeta?.extractedConcepts && pdfMeta.extractedConcepts.length > 0
+      ? pdfMeta.extractedConcepts
+      : pdfMeta?.text
+      ? extractKeyConceptsFromText(pdfMeta.text)
+      : deriveConceptsFromTitle(endGoalTitle, 6);
 
   const seedMilestones =
     Array.isArray(manualMilestones) &&
     manualMilestones.some((m) => m && m.title && m.title.trim())
       ? manualMilestones
-      : getDefaultMilestones(endGoalTitle, extractedTopics);
+      : getDefaultMilestones(endGoalTitle, extractedTopics, pdfConcepts);
 
   const milestones = distributeMilestonesAcrossDays(
     seedMilestones,
-    safeDuration
+    safeDuration,
+    pdfConcepts
   );
 
   return assembleScheduleFromMilestones({
@@ -494,13 +645,13 @@ export function generateLocalFallbackRoadmap({
     generatedMode: 'local_fallback',
     generatorMessage: fallbackReason,
     pdfMeta,
+    pdfConcepts,
   });
 }
 
 /**
  * One-Shot Gemini AI Roadmap Generator:
- * Calls Gemini API 1x to create concrete, quantifiable milestones and detailed sub-modules
- * with measurable deliverables, then expands them across any duration (e.g. 90-150+ days / 3-5+ months).
+ * Calls Gemini API 1x to create milestones and sub-modules complete with objective, 2-4 micro steps, and keyConcepts.
  */
 export async function generateRoadmapOneShot({
   endGoalTitle,
@@ -515,6 +666,12 @@ export async function generateRoadmapOneShot({
   const { apiKey } = getConfiguredApiKey();
   const safeDuration = Math.max(1, Number(durationDays) || 90);
   const safeDailyMinutes = Math.max(15, Number(dailyMinutes) || 60);
+  const pdfConcepts =
+    pdfMeta?.extractedConcepts && pdfMeta.extractedConcepts.length > 0
+      ? pdfMeta.extractedConcepts
+      : pdfMeta?.text
+      ? extractKeyConceptsFromText(pdfMeta.text)
+      : deriveConceptsFromTitle(endGoalTitle, 6);
 
   if (!useAiIfAvailable || !apiKey) {
     return generateLocalFallbackRoadmap({
@@ -526,12 +683,11 @@ export async function generateRoadmapOneShot({
       durationDays: safeDuration,
       startDateISO,
       fallbackReason: !apiKey
-        ? 'Jadwal dibuat dengan Local Smart Fallback (Tambahkan Gemini API Key di Navbar untuk langkah AI yang lebih spesifik & terukur).'
+        ? 'Jadwal dibuat dengan Local Smart Fallback lengkap dengan Objective, Steps, dan Key Concepts (0 Token).'
         : 'Jadwal berhasil dibuat menggunakan mode Local Smart Planner.',
     });
   }
 
-  // Decide optimal number of milestones based on total duration (e.g. 6-10 phases for 3-5 months)
   const targetMilestoneCount =
     safeDuration >= 120
       ? 8
@@ -552,29 +708,36 @@ export async function generateRoadmapOneShot({
       : '';
 
   const prompt = `Kamu adalah Senior Technical & Mastery Curriculum Architect untuk aplikasi "Game of Life".
-Buatkan kurikulum bertahap yang SANGAT KONKRET, SPESIFIK, dan TERUKUR DENGAN ANGKA JELAS untuk:
+Buatkan kurikulum bertahap yang SANGAT KONKRET, SPESIFIK, dan TERUKUR untuk:
 - Tujuan Akhir (End Goal): "${endGoalTitle}"
 - Jangka Waktu Total: ${safeDuration} hari (~${+(safeDuration / 30).toFixed(1)} bulan)
 - Durasi Belajar per Hari Aktif: ${safeDailyMinutes} menit/hari (${activeDays.length} hari aktif/minggu)
-- Referensi Milestone Awal dari User:
+- Referensi Milestone Awal:
 ${manualHints}
 - Materi / Silabus PDF:
 ${pdfSnippet}
 
 ATURAN WAJIB:
-1. Buat tepat ${targetMilestoneCount} Fase Anak Tangga (milestones) yang membagi ${safeDuration} hari secara proporsional.
+1. Buat tepat ${targetMilestoneCount} Fase Anak Tangga (milestones) yang membagi ${safeDuration} hari.
 2. Setiap milestone WAJIB memiliki:
-   - "title": Judul fase yang spesifik dan konkret
+   - "title": Judul fase spesifik
    - "description": Penjelasan konkret apa yang dipelajari dan dibangun
-   - "measurableOutcome": Indikator kelulusan terukur dengan angka jelas (contoh: "Membangun 1 REST API dengan 6 endpoint, 10 unit test lulus, dan dokumentasi lengkap")
-   - "subModules": Array berisi 5 sampai 7 sub-modul konkret secara berurutan. Setiap sub-modul WAJIB punya:
+   - "measurableOutcome": Indikator kelulusan terukur dengan angka jelas
+   - "keyConcepts": Array berisi 3-5 kata kunci/topik teknis utama di fase ini
+   - "subModules": Array berisi 5 sampai 6 sub-modul berurutan. Setiap sub-modul WAJIB punya:
      * "topic": Nama materi/topik spesifik
-     * "studyAction": Langkah belajar konkret & terukur untuk sesi ${Math.round(safeDailyMinutes * 0.4)} menit (sebutkan jumlah konsep/bab/studi kasus yang dibedah)
-     * "practiceDeliverable": Tugas praktik/latihan nyata untuk sesi ${Math.round(safeDailyMinutes * 0.4)} menit (sebutkan angka output nyata, misal: "Tulis 3 fungsi...", "Selesaikan 4 soal...", "Bangun 1 komponen...")
-     * "measurableTarget": Kriteria selesai yang bisa dihitung jelas
-     * "reviewMetric": Cara menguji/mengevaluasi hasil belajar dalam ${Math.max(10, Math.round(safeDailyMinutes * 0.2))} menit
+     * "keyConcepts": Array 2-4 kata kunci/konsep teknis yang dipraktikkan
+     * "studyAction": Judul misi belajar konsep (${Math.round(safeDailyMinutes * 0.4)} menit)
+     * "studyObjective": Tujuan spesifik sesi belajar & output catatan yang dihasilkan
+     * "studySteps": Array berisi 3 langkah kerja mikro (string) yang berurutan dan actionable untuk sesi belajar
+     * "practiceDeliverable": Judul misi praktik/implementasi (${Math.round(safeDailyMinutes * 0.4)} menit)
+     * "practiceObjective": Tujuan spesifik sesi praktik & target output nyata yang harus selesai
+     * "practiceSteps": Array berisi 3 langkah kerja mikro (string) yang berurutan dan actionable untuk sesi praktik
+     * "reviewMetric": Judul misi evaluasi (${Math.max(10, Math.round(safeDailyMinutes * 0.2))} menit)
+     * "reviewObjective": Tujuan verifikasi hasil belajar hari tersebut
+     * "reviewSteps": Array berisi 2-3 langkah kerja mikro (string) untuk menguji hasil
 
-Keluarkan HANYA JSON valid dengan format berikut:
+Keluarkan HANYA JSON valid dengan struktur:
 {
   "milestones": [
     {
@@ -583,13 +746,20 @@ Keluarkan HANYA JSON valid dengan format berikut:
       "title": "Fase 1: ...",
       "description": "...",
       "measurableOutcome": "Target Terukur: ...",
+      "keyConcepts": ["Konsep A", "Konsep B"],
       "subModules": [
         {
           "topic": "...",
+          "keyConcepts": ["Konsep A", "Konsep B"],
           "studyAction": "...",
+          "studyObjective": "...",
+          "studySteps": ["Langkah 1...", "Langkah 2...", "Langkah 3..."],
           "practiceDeliverable": "...",
-          "measurableTarget": "...",
-          "reviewMetric": "..."
+          "practiceObjective": "...",
+          "practiceSteps": ["Langkah 1...", "Langkah 2...", "Langkah 3..."],
+          "reviewMetric": "...",
+          "reviewObjective": "...",
+          "reviewSteps": ["Langkah 1...", "Langkah 2..."]
         }
       ]
     }
@@ -605,7 +775,8 @@ Keluarkan HANYA JSON valid dengan format berikut:
 
     const distributedMilestones = distributeMilestonesAcrossDays(
       data.milestones,
-      safeDuration
+      safeDuration,
+      pdfConcepts
     );
 
     return assembleScheduleFromMilestones({
@@ -616,8 +787,9 @@ Keluarkan HANYA JSON valid dengan format berikut:
       durationDays: safeDuration,
       startDateISO,
       generatedMode: 'ai_oneshot',
-      generatorMessage: `Kurikulum konkret ${safeDuration} hari berhasil disusun oleh Gemini AI (${modelUsed}) dengan target terukur di setiap tahap!`,
+      generatorMessage: `Kurikulum konkret ${safeDuration} hari berhasil disusun oleh Gemini AI (${modelUsed}) lengkap dengan Objective, Steps & Key Concepts!`,
       pdfMeta,
+      pdfConcepts,
     });
   } catch (error) {
     console.warn('Gemini AI Generator fallback triggered:', error);
@@ -629,7 +801,7 @@ Keluarkan HANYA JSON valid dengan format berikut:
       dailyMinutes: safeDailyMinutes,
       durationDays: safeDuration,
       startDateISO,
-      fallbackReason: `Gagal memanggil Gemini API (${error.message}). Sistem otomatis menggunakan Safe Local Fallback Generator.`,
+      fallbackReason: `Gagal memanggil Gemini API (${error.message}). Sistem otomatis menggunakan Safe Local Fallback Generator lengkap dengan Objective & Steps.`,
     });
   }
 }
@@ -646,7 +818,7 @@ export async function generateAiHabitsForGoal(endGoalTitle) {
   }
 
   const prompt = `Kamu adalah Habit & High-Performance Coach untuk aplikasi "Game of Life".
-Berdasarkan Tujuan Akhir pengguna: "${endGoalTitle}", buatkan 4 Kebiasaan Baik Harian (Daily Good Habits) yang SANGAT KONKRET dan TERUKUR DENGAN ANGKA JELAS (misal durasi menit, jumlah halaman, jumlah latihan, atau ritual disiplin).
+Berdasarkan Tujuan Akhir pengguna: "${endGoalTitle}", buatkan 4 Kebiasaan Baik Harian (Daily Good Habits) yang SANGAT KONKRET dan TERUKUR DENGAN ANGKA JELAS.
 
 Keluarkan HANYA JSON valid dengan struktur berikut:
 {
@@ -658,8 +830,7 @@ Keluarkan HANYA JSON valid dengan struktur berikut:
       "xp": 20
     }
   ]
-}
-Pilihan category: "Discipline", "Intelligence", "Vitality", "Wisdom", "Mindfulness". Nilai xp antara 15 sampai 35.`;
+}`;
 
   const { data } = await callGeminiJson(apiKey, prompt, 0.4);
   if (!Array.isArray(data?.habits) || data.habits.length === 0) {

@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   Gamepad2,
-  Calendar,
   Sparkles,
   Flame,
   AlertTriangle,
@@ -10,7 +9,6 @@ import {
   LayoutDashboard,
   HeartHandshake,
   Key,
-  FastForward,
   X,
   RotateCcw,
 } from 'lucide-react';
@@ -26,11 +24,13 @@ import {
   calculateXpStats,
   hasEarnedStrikeToday,
   toggleQuestCompletion,
+  toggleQuestStep,
   toggleHabitCompletion,
   advanceToNextDay,
   applyRoadmapToState,
   formatDisplayDate,
 } from './utils/gamification';
+import { normalizeQuest } from './utils/questDetails';
 import {
   getConfiguredApiKey,
   saveLocalApiKey,
@@ -83,7 +83,7 @@ export default function App() {
           : 'Gemini API Key Dihapus',
       message:
         updatedInfo.source !== 'none'
-          ? 'Sekarang kamu bisa membuat kurikulum konkret jangka panjang & rekomendasi kebiasaan dengan Gemini AI.'
+          ? 'Sekarang kamu bisa membuat kurikulum konkret jangka panjang (Objective, Steps, Key Concepts) dengan Gemini AI.'
           : 'Aplikasi kembali menggunakan mode Local Smart Fallback.',
     });
   };
@@ -175,20 +175,36 @@ export default function App() {
     });
   }, []);
 
+  // Toggle individual micro-step inside a quest (0 tokens, saved to localStorage)
+  const handleToggleQuestStep = useCallback(
+    (questId, stepId, dayNumber = null) => {
+      setGameState((prev) => toggleQuestStep(prev, questId, stepId, dayNumber));
+    },
+    []
+  );
+
   const handleAddQuest = useCallback(
-    ({ title, measurableTarget, xp, estimatedMinutes, category }) => {
-      const newQuest = {
+    ({
+      title,
+      objective,
+      steps,
+      keyConcepts,
+      xp,
+      estimatedMinutes,
+      category,
+    }) => {
+      const newQuest = normalizeQuest({
         id: `quest-${Date.now()}`,
         title,
-        measurableTarget:
-          measurableTarget ||
-          `Target Terukur: Selesaikan dalam ${estimatedMinutes || 30} menit.`,
+        objective,
+        steps,
+        keyConcepts,
         xp: Number(xp),
         estimatedMinutes: Number(estimatedMinutes) || 30,
         category: category || 'Intelligence',
         completed: false,
         completedAt: null,
-      };
+      });
 
       setGameState((prev) => ({
         ...prev,
@@ -198,7 +214,7 @@ export default function App() {
       setBanner({
         tone: 'indigo',
         title: 'Misi Harian Ditambahkan',
-        message: `"${title}" (${newQuest.estimatedMinutes} menit • +${xp} XP) berhasil ditambahkan.`,
+        message: `"${title}" (${newQuest.estimatedMinutes} menit • +${xp} XP) lengkap dengan Objective & Steps berhasil ditambahkan.`,
       });
     },
     []
@@ -320,7 +336,7 @@ export default function App() {
           title: `Berpindah ke ${formatDisplayDate(nextState.currentDate)}${roadmapDayLabel}`,
           message:
             nextState.dailyStrike > 0
-              ? `Misi & kebiasaan hari ini telah siap. Selesaikan minimal 1 aktivitas untuk melanjutkan streak ${nextState.dailyStrike} harimu!`
+              ? `Misi & kebiasaan hari ini telah dimuat dari localStorage (0 Token). Selesaikan minimal 1 aktivitas untuk melanjutkan streak ${nextState.dailyStrike} harimu!`
               : 'Hari baru dimulai. Selesaikan misi atau kebiasaan pertamamu hari ini untuk +1 Daily Strike!',
         });
       }
@@ -350,10 +366,9 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
-      {/* Clean Top Navbar with Navigation Tabs & Gemini AI Key Modal Trigger */}
+      {/* Clean Top Navbar */}
       <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
-          {/* Brand */}
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-900 text-white shadow-sm">
               <Gamepad2 className="h-5 w-5" />
@@ -368,7 +383,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* Center Navigation Tabs (Dashboard | Smart Roadmap & Planner | Kebiasaan) */}
           <nav
             aria-label="Main Navigation"
             className="flex items-center gap-1 rounded-xl bg-slate-100 p-1"
@@ -418,7 +432,6 @@ export default function App() {
             </button>
           </nav>
 
-          {/* Right Quick Actions: Gemini AI Key Modal Button & Player Level Pill */}
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -486,7 +499,7 @@ export default function App() {
                   autoFocus
                 />
                 <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">
-                  Digunakan untuk men-generate langkah kurikulum jangka panjang (3–5+ bulan) yang konkret &amp; terukur serta rekomendasi Kebiasaan Baik sesuai Tujuan Akhirmu.
+                  Digunakan saat menekan tombol Generate untuk menyusun Objective, 2–4 Steps, dan Key Concepts secara spesifik.
                 </p>
               </div>
 
@@ -526,7 +539,6 @@ export default function App() {
 
       {/* Main Content */}
       <main className="mx-auto w-full max-w-5xl flex-1 space-y-6 px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
-        {/* Dynamic Feedback Toast / Banner */}
         {banner && (
           <div
             role="status"
@@ -567,18 +579,14 @@ export default function App() {
           </div>
         )}
 
-        {/* ====================================================================
-            TAB 1: MAIN DASHBOARD (Clean, Minimalist: End Goal, Stats, Quests, Habits)
-            ==================================================================== */}
+        {/* TAB 1: DASHBOARD */}
         {activeTab === 'dashboard' && (
           <>
-            {/* 1. End Goal Section */}
             <EndGoalCard
               endGoal={gameState.endGoal}
               onUpdateEndGoal={handleUpdateEndGoal}
             />
 
-            {/* 2. Player Stats & Daily Strike */}
             <PlayerStatsSection
               xpStats={xpStats}
               dailyStrike={gameState.dailyStrike}
@@ -587,7 +595,6 @@ export default function App() {
               currentDate={gameState.currentDate}
             />
 
-            {/* Compact Roadmap Bar on Dashboard */}
             <div className="flex flex-col justify-between gap-3 rounded-2xl border border-indigo-100 bg-gradient-to-r from-indigo-50/80 via-white to-sky-50/70 p-4 shadow-xs sm:flex-row sm:items-center sm:px-6">
               <div className="flex items-center gap-3">
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white">
@@ -611,10 +618,10 @@ export default function App() {
                   ) : (
                     <>
                       <p className="text-xs font-bold text-slate-900 sm:text-sm">
-                        Ingin Menyusun Jadwal Misi 3–5+ Bulan dengan Gemini AI?
+                        Ingin Menyusun Jadwal Misi 3–5+ Bulan dengan Rincian Objective &amp; Steps?
                       </p>
                       <p className="text-xs text-slate-500">
-                        Buka menu Smart Roadmap &amp; Planner untuk memecah Tujuan Akhirmu menjadi langkah harian yang konkret &amp; terukur.
+                        Buka menu Smart Roadmap &amp; Planner untuk memecah Tujuan Akhirmu menjadi langkah harian yang bisa dibuka-tutup.
                       </p>
                     </>
                   )}
@@ -628,15 +635,15 @@ export default function App() {
                   className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-indigo-700"
                 >
                   <Map className="h-3.5 w-3.5" />
-                  {activeRoadmap ? 'Lihat Detail Roadmap' : 'Buka Smart Roadmap & Planner'}
+                  {activeRoadmap ? 'Buka Hierarki Roadmap' : 'Buka Smart Roadmap & Planner'}
                 </button>
               </div>
             </div>
 
-            {/* 3. Daily Quests List */}
             <DailyQuestsSection
               quests={gameState.quests}
               onToggleQuest={handleToggleQuest}
+              onToggleQuestStep={handleToggleQuestStep}
               onAddQuest={handleAddQuest}
               onDeleteQuest={handleDeleteQuest}
               hasStrikeToday={hasStrikeToday}
@@ -645,7 +652,6 @@ export default function App() {
               onOpenRoadmapTab={() => setActiveTab('roadmap')}
             />
 
-            {/* 4. Good Habits Section (Fitur Kebiasaan Baik) */}
             <GoodHabitsSection
               habits={gameState.habits}
               endGoalTitle={gameState.endGoal?.title}
@@ -658,27 +664,22 @@ export default function App() {
           </>
         )}
 
-        {/* ====================================================================
-            TAB 2: SMART ROADMAP & PLANNER VIEW
-            ==================================================================== */}
+        {/* TAB 2: SMART ROADMAP & PLANNER VIEW */}
         {activeTab === 'roadmap' && (
           <SmartRoadmapPlanner
             endGoal={gameState.endGoal}
             currentDate={gameState.currentDate}
             roadmap={gameState.roadmap}
-            onApplyRoadmap={(newRm) => {
-              handleApplyRoadmap(newRm);
-            }}
+            onApplyRoadmap={handleApplyRoadmap}
             onAdvanceDay={() => handleAdvanceNextDay(1)}
             onUpdateRoadmapMilestones={handleUpdateRoadmapMilestones}
+            onToggleQuestStep={handleToggleQuestStep}
             onOpenApiKeyModal={() => setShowApiKeyModal(true)}
             apiKeyInfo={apiKeyInfo}
           />
         )}
 
-        {/* ====================================================================
-            TAB 3: KEBIASAAN BAIK (GOOD HABITS) VIEW
-            ==================================================================== */}
+        {/* TAB 3: KEBIASAAN BAIK VIEW */}
         {activeTab === 'habits' && (
           <GoodHabitsSection
             habits={gameState.habits}
@@ -692,11 +693,10 @@ export default function App() {
         )}
       </main>
 
-      {/* Minimal Footer with subtle Safe Reset trigger */}
       <footer className="border-t border-slate-200/70 bg-white py-4">
         <div className="mx-auto flex max-w-5xl flex-col items-center justify-between gap-2 px-4 text-xs text-slate-400 sm:flex-row sm:px-6 lg:px-8">
           <span>
-            Game of Life • Personal Gamification, Good Habits &amp; AI Roadmap Planner
+            Game of Life • Personal Gamification, Good Habits &amp; Expandable AI Roadmap Planner
           </span>
           {!showConfirmResetModal ? (
             <button

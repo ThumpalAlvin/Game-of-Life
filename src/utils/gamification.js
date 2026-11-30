@@ -1,6 +1,11 @@
 /**
- * Gamification, Good Habits Tracker, Roadmap Sync & Persistence Utilities for "Game of Life"
+ * Gamification, Sub-Task Steps Checklist, Good Habits Tracker, Roadmap Sync & Persistence Utilities
  */
+
+import {
+  normalizeQuest,
+  cloneQuest,
+} from './questDetails.js';
 
 export const STORAGE_KEY = 'game_of_life_mvp_v1';
 export const XP_PER_LEVEL = 100;
@@ -245,6 +250,60 @@ function syncQuestsToRoadmap(roadmap, quests) {
 }
 
 /**
+ * Toggles an individual sub-task step (`step.completed`) inside a quest and persists to localStorage state (0 tokens).
+ * Supports toggling steps inside active Dashboard quests (`state.quests`) as well as any day inside `state.roadmap.days`.
+ *
+ * @param {object} state Current application state
+ * @param {string} questId Target quest ID
+ * @param {string} stepId Target sub-task step ID
+ * @param {number|null} [dayNumber=null] Optional specific roadmap dayNumber
+ * @returns {object} Updated application state
+ */
+export function toggleQuestStep(state, questId, stepId, dayNumber = null) {
+  const toggleStepInQuestList = (questList = []) =>
+    questList.map((q) => {
+      if (q.id !== questId) return q;
+      const normalized = normalizeQuest(q);
+      const updatedSteps = (normalized.steps || []).map((s) =>
+        s.id === stepId ? { ...s, completed: !s.completed } : s
+      );
+      return {
+        ...normalized,
+        steps: updatedSteps,
+      };
+    });
+
+  const currentDayNum = Number(state.roadmap?.currentDay) || 1;
+  const isCurrentDayTarget =
+    dayNumber === null || Number(dayNumber) === currentDayNum;
+
+  const updatedQuests = isCurrentDayTarget
+    ? toggleStepInQuestList(state.quests)
+    : state.quests;
+
+  let updatedRoadmap = state.roadmap;
+  if (updatedRoadmap && Array.isArray(updatedRoadmap.days)) {
+    const targetDay = dayNumber !== null ? Number(dayNumber) : currentDayNum;
+    updatedRoadmap = {
+      ...updatedRoadmap,
+      days: updatedRoadmap.days.map((dayObj) => {
+        if (Number(dayObj.dayNumber) !== targetDay) return dayObj;
+        return {
+          ...dayObj,
+          quests: toggleStepInQuestList(dayObj.quests),
+        };
+      }),
+    };
+  }
+
+  return {
+    ...state,
+    quests: updatedQuests,
+    roadmap: updatedRoadmap,
+  };
+}
+
+/**
  * Computes the updated gamification state when a Daily Quest is toggled (completed or uncompleted).
  */
 export function toggleQuestCompletion(state, questId) {
@@ -257,15 +316,15 @@ export function toggleQuestCompletion(state, questId) {
   const currentDate = state.currentDate;
   const prevXpStats = calculateXpStats(state.totalXp);
 
-  const updatedQuests = state.quests.map((q) =>
-    q.id === questId
-      ? {
-          ...q,
-          completed: isCompleting,
-          completedAt: isCompleting ? currentDate : null,
-        }
-      : q
-  );
+  const updatedQuests = state.quests.map((q) => {
+    if (q.id !== questId) return q;
+    const normalized = normalizeQuest(q);
+    return {
+      ...normalized,
+      completed: isCompleting,
+      completedAt: isCompleting ? currentDate : null,
+    };
+  });
 
   const updatedRoadmap = syncQuestsToRoadmap(state.roadmap, updatedQuests);
 
@@ -363,7 +422,6 @@ export function toggleQuestCompletion(state, questId) {
 
 /**
  * Toggles completion of a Good Habit (Kebiasaan Baik) for today.
- * Awards XP, updates the habit's personal streak & bestStreak, and triggers Daily Strike if first activity today.
  */
 export function toggleHabitCompletion(state, habitId) {
   const habits = Array.isArray(state.habits) ? state.habits : getDefaultHabits();
@@ -381,7 +439,6 @@ export function toggleHabitCompletion(state, habitId) {
     const nextXpStats = calculateXpStats(newTotalXp);
     const leveledUp = nextXpStats.level > prevXpStats.level;
 
-    // Calculate individual habit streak
     const diff = getDayDifference(targetHabit.lastCompletedDate, currentDate);
     const baseHabitStreak =
       diff === 1 || diff === 0 ? Number(targetHabit.streak) || 0 : 0;
@@ -406,7 +463,6 @@ export function toggleHabitCompletion(state, habitId) {
         : h
     );
 
-    // Also evaluate overall Daily Strike
     const streakEval = evaluateStreakStatus({
       dailyStrike: state.dailyStrike,
       lastStrikeDate: state.lastStrikeDate,
@@ -453,7 +509,6 @@ export function toggleHabitCompletion(state, habitId) {
       },
     };
   } else {
-    // Undo habit completion
     const newTotalXp = Math.max(0, state.totalXp - Number(targetHabit.xp || 0));
     const updatedHabits = habits.map((h) =>
       h.id === habitId
@@ -542,11 +597,7 @@ export function advanceToNextDay(state, daysToAdvance = 1) {
   });
 
   let nextRoadmap = activeRoadmap;
-  let nextQuests = state.quests.map((q) => ({
-    ...q,
-    completed: false,
-    completedAt: null,
-  }));
+  let nextQuests = state.quests.map((q) => cloneQuest(q, { reset: true }));
 
   if (
     activeRoadmap &&
@@ -562,7 +613,7 @@ export function advanceToNextDay(state, daysToAdvance = 1) {
     );
 
     if (targetDayObj) {
-      nextQuests = targetDayObj.quests.map((q) => ({ ...q }));
+      nextQuests = targetDayObj.quests.map((q) => cloneQuest(q));
       nextRoadmap = {
         ...activeRoadmap,
         currentDay: nextDayNum,
@@ -570,7 +621,6 @@ export function advanceToNextDay(state, daysToAdvance = 1) {
     }
   }
 
-  // Reset habits completedToday for the new day and evaluate each habit's individual streak
   const currentHabits = Array.isArray(state.habits)
     ? state.habits
     : getDefaultHabits();
@@ -616,7 +666,12 @@ export function applyRoadmapToState(state, roadmap) {
     return state;
   }
 
-  const day1 = roadmap.days[0];
+  const normalizedDays = roadmap.days.map((d) => ({
+    ...d,
+    quests: (d.quests || []).map((q) => cloneQuest(q)),
+  }));
+
+  const day1 = normalizedDays[0];
   return {
     ...state,
     currentDate: day1.dateISO || state.currentDate,
@@ -625,16 +680,17 @@ export function applyRoadmapToState(state, roadmap) {
       title: roadmap.endGoalTitle || state.endGoal.title,
       updatedAt: day1.dateISO || state.currentDate,
     },
-    quests: day1.quests.map((q) => ({ ...q })),
+    quests: day1.quests.map((q) => cloneQuest(q)),
     roadmap: {
       ...roadmap,
       currentDay: 1,
+      days: normalizedDays,
     },
   };
 }
 
 /**
- * Default initial state for first-time visitors.
+ * Default initial state for first-time visitors (complete with objective, steps, and keyConcepts).
  */
 export function getInitialState() {
   const today = formatDateISO(new Date());
@@ -655,42 +711,61 @@ export function getInitialState() {
     roadmap: null,
     habits: getDefaultHabits(),
     quests: [
-      {
+      normalizeQuest({
         id: 'quest-1',
         title: 'Deep Work Coding: Implementasi 2 Komponen Fitur Utama & Unit Test',
+        objective: 'Menyelesaikan 2 komponen UI interaktif beserta state management dan memastikannya lulus uji tanpa error.',
         measurableTarget: 'Target Terukur: 2 komponen selesai & berjalan tanpa error di browser',
+        steps: [
+          { id: 'quest-1-s1', text: 'Rancang struktur props dan state untuk kedua komponen (±10 menit).', completed: false },
+          { id: 'quest-1-s2', text: 'Tulis kode implementasi komponen dan sambungkan event handler utama (±25 menit).', completed: false },
+          { id: 'quest-1-s3', text: 'Jalankan pengujian interaksi dan pastikan 0 error di console (±10 menit).', completed: false },
+        ],
+        keyConcepts: ['Component State', 'Modular UI', 'Unit Testing'],
         estimatedMinutes: 45,
         xp: 50,
         category: 'Intelligence',
         completed: false,
         completedAt: null,
-      },
-      {
+      }),
+      normalizeQuest({
         id: 'quest-2',
         title: 'Bedah Arsitektur & Catat 5 Poin Penting Dokumentasi Teknis',
+        objective: 'Memahami alur data sistem dan menghasilkan rangkuman 5 poin arsitektur yang siap dipraktikkan.',
         measurableTarget: 'Target Terukur: Minimal 5 poin arsitektur tercatat rapi di dokumen',
+        steps: [
+          { id: 'quest-2-s1', text: 'Baca bagian inti dokumentasi teknis tanpa distraksi (±15 menit).', completed: false },
+          { id: 'quest-2-s2', text: 'Rangkum 5 poin arsitektur dan buat 1 diagram/catatan alur singkat (±10 menit).', completed: false },
+        ],
+        keyConcepts: ['System Architecture', 'Data Flow', 'Technical Docs'],
         estimatedMinutes: 25,
         xp: 30,
         category: 'Wisdom',
         completed: false,
         completedAt: null,
-      },
-      {
+      }),
+      normalizeQuest({
         id: 'quest-3',
         title: 'Latihan Problem Solving / Refactoring Kode (1 Studi Kasus)',
+        objective: 'Meningkatkan kualitas kode dengan me-refactor 1 modul agar lebih bersih, modular, dan mudah dirawat.',
         measurableTarget: 'Target Terukur: 1 fungsi/algoritma selesai dioptimasi dan diuji',
+        steps: [
+          { id: 'quest-3-s1', text: 'Identifikasi 1 fungsi/modul yang berulang atau kurang efisien.', completed: false },
+          { id: 'quest-3-s2', text: 'Pisahkan logika ke fungsi helper murni dan uji dengan contoh input.', completed: false },
+        ],
+        keyConcepts: ['Clean Code', 'Refactoring', 'Algorithm'],
         estimatedMinutes: 20,
         xp: 25,
         category: 'Discipline',
         completed: false,
         completedAt: null,
-      },
+      }),
     ],
   };
 }
 
 /**
- * Loads state from localStorage safely and normalizes streak status for the saved/active date.
+ * Loads state from localStorage safely and normalizes streak status and quest details.
  */
 export function loadStateFromStorage() {
   try {
@@ -714,6 +789,23 @@ export function loadStateFromStorage() {
       currentDate,
     });
 
+    const normalizedQuests = Array.isArray(parsed.quests)
+      ? parsed.quests.map((q) => normalizeQuest(q))
+      : fallback.quests;
+
+    const normalizedRoadmap =
+      parsed.roadmap && Array.isArray(parsed.roadmap.days)
+        ? {
+            ...parsed.roadmap,
+            days: parsed.roadmap.days.map((d) => ({
+              ...d,
+              quests: Array.isArray(d.quests)
+                ? d.quests.map((q) => normalizeQuest(q))
+                : [],
+            })),
+          }
+        : null;
+
     return {
       ...fallback,
       ...parsed,
@@ -735,12 +827,12 @@ export function loadStateFromStorage() {
       lastStrikeDate: streakEval.isStreakBroken ? null : lastStrikeDate,
       restProtectedDate: streakEval.isStreakBroken ? null : restProtectedDate,
       currentDate,
-      roadmap: parsed.roadmap || null,
+      roadmap: normalizedRoadmap,
       habits:
         Array.isArray(parsed.habits) && parsed.habits.length > 0
           ? parsed.habits
           : fallback.habits,
-      quests: Array.isArray(parsed.quests) ? parsed.quests : fallback.quests,
+      quests: normalizedQuests,
     };
   } catch (err) {
     console.error('Failed to load Game of Life state from localStorage:', err);

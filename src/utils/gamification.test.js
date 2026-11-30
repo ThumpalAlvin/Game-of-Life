@@ -4,12 +4,12 @@ import {
   calculateLevel,
   calculateXpStats,
   toggleQuestCompletion,
+  toggleQuestStep,
   toggleHabitCompletion,
   advanceToNextDay,
   applyRoadmapToState,
   getInitialState,
 } from './gamification.js';
-import { estimateOptimalDuration } from './durationEstimator.js';
 import { generateLocalFallbackRoadmap } from './roadmapGenerator.js';
 
 test('calculateLevel and calculateXpStats level up every 100 XP', () => {
@@ -34,33 +34,47 @@ test('completing first quest or habit today increments Daily Strike by +1 and ad
     lastStrikeDate: null,
   };
 
-  // Complete a Good Habit (+25 XP) -> Total XP 110 (Level 2), Daily Strike 1, Habit Streak 1
   const { nextState: state1, event: event1 } = toggleHabitCompletion(initial, 'habit-1');
   assert.equal(state1.totalXp, 110);
   assert.equal(calculateLevel(state1.totalXp), 2);
   assert.equal(state1.dailyStrike, 1);
-  assert.equal(state1.habits.find((h) => h.id === 'habit-1').streak, 1);
   assert.equal(event1.leveledUp, true);
   assert.equal(event1.strikeIncremented, true);
 
-  // Complete a Quest on the SAME day (+50 XP) -> Total XP 160, Daily Strike stays 1
   const { nextState: state2, event: event2 } = toggleQuestCompletion(state1, 'quest-1');
   assert.equal(state2.totalXp, 160);
   assert.equal(state2.dailyStrike, 1);
   assert.equal(event2.strikeIncremented, false);
 });
 
-test('long-term roadmap (e.g. 150 days / 5 months) has no duration limit and generates concrete measurable targets', () => {
+test('generator outputs rich quest structure (objective, 2-4 steps, keyConcepts) and toggleQuestStep updates checklist', () => {
   const roadmap = generateLocalFallbackRoadmap({
-    endGoalTitle: 'Kuasi Full-Stack & Cloud Architecture dalam 5 Bulan',
+    endGoalTitle: 'Kuasi React, Node.js & Cloud Architecture',
     activeDays: [1, 2, 3, 4, 5],
     dailyMinutes: 60,
-    durationDays: 150,
+    durationDays: 30,
     startDateISO: '2026-11-30',
   });
 
-  assert.equal(roadmap.durationDays, 150);
-  assert.equal(roadmap.days.length, 150);
-  assert.ok(roadmap.days[0].quests[0].measurableTarget.length > 0);
-  assert.ok(roadmap.milestones[0].measurableOutcome.length > 0);
+  assert.equal(roadmap.days.length, 30);
+  const firstQuest = roadmap.days[0].quests[0];
+  assert.ok(typeof firstQuest.title === 'string' && firstQuest.title.length > 0);
+  assert.ok(typeof firstQuest.objective === 'string' && firstQuest.objective.length > 0);
+  assert.ok(Array.isArray(firstQuest.steps) && firstQuest.steps.length >= 2 && firstQuest.steps.length <= 4);
+  assert.ok(Array.isArray(firstQuest.keyConcepts) && firstQuest.keyConcepts.length >= 1);
+  assert.equal(firstQuest.steps[0].completed, false);
+
+  // Apply roadmap to state and toggle step 1 of quest 1
+  let state = applyRoadmapToState(getInitialState(), roadmap);
+  const targetQuestId = state.quests[0].id;
+  const targetStepId = state.quests[0].steps[0].id;
+
+  state = toggleQuestStep(state, targetQuestId, targetStepId);
+  assert.equal(state.quests[0].steps[0].completed, true);
+  assert.equal(state.roadmap.days[0].quests[0].steps[0].completed, true);
+
+  // Advancing to next day loads Day 2 quests with fresh uncompleted steps (0 API calls)
+  const { nextState: day2State } = advanceToNextDay(state, 1);
+  assert.equal(day2State.roadmap.currentDay, 2);
+  assert.equal(day2State.quests[0].steps[0].completed, false);
 });

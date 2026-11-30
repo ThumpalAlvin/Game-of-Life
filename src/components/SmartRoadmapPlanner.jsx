@@ -14,10 +14,13 @@ import {
   RefreshCw,
   Key,
   Coffee,
-  ChevronRight,
+  ChevronDown,
+  ChevronUp,
   Layers,
   ShieldCheck,
   Target,
+  ListChecks,
+  Tag,
 } from 'lucide-react';
 import { extractPdfTextFromFile } from '../utils/pdfParser';
 import {
@@ -34,6 +37,7 @@ import {
   generateRoadmapOneShot,
   distributeMilestonesAcrossDays,
 } from '../utils/roadmapGenerator';
+import { normalizeQuest } from '../utils/questDetails';
 
 export default function SmartRoadmapPlanner({
   endGoal,
@@ -42,13 +46,14 @@ export default function SmartRoadmapPlanner({
   onApplyRoadmap,
   onAdvanceDay,
   onUpdateRoadmapMilestones,
+  onToggleQuestStep,
   onOpenApiKeyModal,
   apiKeyInfo,
 }) {
   const [isConfiguring, setIsConfiguring] = useState(!roadmap);
   const [showConfirmRegenerate, setShowConfirmRegenerate] = useState(false);
 
-  // Setup Form State (defaults to 90 days / 3 months for long-term planning, no upper limit!)
+  // Setup Form State
   const [goalInput, setGoalInput] = useState(endGoal?.title || '');
   const [pdfMeta, setPdfMeta] = useState(null);
   const [isParsingPdf, setIsParsingPdf] = useState(false);
@@ -66,9 +71,12 @@ export default function SmartRoadmapPlanner({
   const [isGenerating, setIsGenerating] = useState(false);
   const [formError, setFormError] = useState('');
   const [isEditingActiveMilestones, setIsEditingActiveMilestones] = useState(false);
-  const [previewDayNumber, setPreviewDayNumber] = useState(
-    () => (Number(roadmap?.currentDay) || 1) + 1
-  );
+
+  // Multi-level Expandable Hierarchy State:
+  // Milestone -> Day -> Quest Details (Objective, Key Concepts & Steps)
+  const [expandedMilestones, setExpandedMilestones] = useState({});
+  const [expandedDays, setExpandedDays] = useState({});
+  const [expandedQuests, setExpandedQuests] = useState({});
 
   useEffect(() => {
     if (endGoal?.title) {
@@ -76,13 +84,31 @@ export default function SmartRoadmapPlanner({
     }
   }, [endGoal?.title]);
 
+  // Automatically expand the active milestone & currentDay when roadmap loads or day changes
   useEffect(() => {
-    if (roadmap?.currentDay) {
-      setPreviewDayNumber(
-        Math.min(roadmap.durationDays, Number(roadmap.currentDay) + 1)
-      );
+    if (!roadmap || !Array.isArray(roadmap.milestones)) return;
+    const cDay = Number(roadmap.currentDay) || 1;
+    const activeMs =
+      roadmap.milestones.find((m) => cDay >= m.startDay && cDay <= m.endDay) ||
+      roadmap.milestones[0];
+
+    if (activeMs) {
+      setExpandedMilestones((prev) => ({ ...prev, [activeMs.id]: true }));
     }
-  }, [roadmap?.currentDay, roadmap?.durationDays]);
+    setExpandedDays((prev) => ({ ...prev, [cDay]: true }));
+  }, [roadmap?.id, roadmap?.currentDay]);
+
+  const toggleMilestoneExpand = (msId) => {
+    setExpandedMilestones((prev) => ({ ...prev, [msId]: !prev[msId] }));
+  };
+
+  const toggleDayExpand = (dayNumber) => {
+    setExpandedDays((prev) => ({ ...prev, [dayNumber]: !prev[dayNumber] }));
+  };
+
+  const toggleQuestExpand = (questId) => {
+    setExpandedQuests((prev) => ({ ...prev, [questId]: !prev[questId] }));
+  };
 
   const handleToggleDay = (dayId) => {
     setActiveDays((prev) => {
@@ -106,7 +132,11 @@ export default function SmartRoadmapPlanner({
 
       if (extracted.extractedTopics && extracted.extractedTopics.length >= 2) {
         setManualMilestones(
-          getDefaultMilestones(goalInput, extracted.extractedTopics)
+          getDefaultMilestones(
+            goalInput,
+            extracted.extractedTopics,
+            extracted.extractedConcepts
+          )
         );
       }
     } catch (err) {
@@ -164,7 +194,6 @@ export default function SmartRoadmapPlanner({
       setFormError('Tujuan Akhir (End Goal) wajib diisi.');
       return;
     }
-    // No upper limit on durationDays! Supports 90, 150, 365, 1000+ days
     const cleanDuration = Math.max(1, Number(durationDays) || 90);
     const cleanDailyMins = Math.max(10, Number(dailyMinutes) || 60);
 
@@ -196,9 +225,6 @@ export default function SmartRoadmapPlanner({
   const totalDaysNum = Number(roadmap?.durationDays) || 1;
   const currentDayObj = roadmap?.days?.find(
     (d) => Number(d.dayNumber) === currentDayNum
-  );
-  const inspectedDayObj = roadmap?.days?.find(
-    (d) => Number(d.dayNumber) === Number(previewDayNumber)
   );
 
   const handleSaveActiveMilestonesEdit = () => {
@@ -236,7 +262,7 @@ export default function SmartRoadmapPlanner({
               )}
             </div>
             <p className="mt-0.5 text-xs text-slate-500">
-              Kurikulum AI jangka panjang (3–5+ bulan / bebas tanpa limit) dengan langkah konkret &amp; indikator terukur
+              Peta langkah teknis lengkap: Anak Tangga (Milestones) &rarr; Hari Belajar &rarr; Daftar Misi &rarr; Rincian Objective &amp; Steps (0 Token saat buka detail)
             </p>
           </div>
         </div>
@@ -266,7 +292,7 @@ export default function SmartRoadmapPlanner({
         )}
       </div>
 
-      {/* Safe Confirmation Dialog before Resetting / Regenerating an Active Roadmap */}
+      {/* Safe Confirmation Dialog before Resetting / Regenerating */}
       {showConfirmRegenerate && (
         <div className="mt-5 rounded-xl border border-amber-300 bg-amber-50/90 p-4 text-amber-950">
           <div className="flex items-start gap-3">
@@ -307,7 +333,7 @@ export default function SmartRoadmapPlanner({
       )}
 
       {/* ========================================================================
-          MODE A: ACTIVE ROADMAP VIEW (Milestones, Measurable KPIs, Day Inspector)
+          MODE A: HIERARKI LENGKAP ROADMAP (Milestones -> Hari -> Misi -> Objective & Steps)
           ======================================================================== */}
       {roadmap && !isConfiguring && (
         <div className="mt-5 space-y-6">
@@ -336,7 +362,7 @@ export default function SmartRoadmapPlanner({
               <div>
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs font-bold uppercase tracking-wider text-indigo-700">
-                    Hari ke-{currentDayNum} dari {totalDaysNum} ({currentDayObj?.dayName})
+                    Hari Aktif Saat Ini: Hari ke-{currentDayNum} dari {totalDaysNum} ({currentDayObj?.dayName})
                   </span>
                   {currentDayObj?.isRestDay ? (
                     <span className="rounded-full bg-sky-100 px-2.5 py-0.5 text-[11px] font-bold text-sky-800 ring-1 ring-sky-300">
@@ -372,243 +398,391 @@ export default function SmartRoadmapPlanner({
             </div>
           </div>
 
-          {/* Grid: Daftar Anak Tangga (Milestones) & Pratinjau Jadwal Hari */}
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-            {/* Left: Daftar Anak Tangga (Milestones) (7 cols) */}
-            <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-4 sm:p-5 lg:col-span-7">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-700">
-                  <Layers className="h-4 w-4 text-indigo-600" />
-                  Urutan Anak Tangga (Milestones) &amp; Target Terukur
-                </h3>
+          {/* Multi-Level Expandable Hierarchy Header */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-700">
+                <Layers className="h-4 w-4 text-indigo-600" />
+                Hierarki Peta Jalan: Anak Tangga &rarr; Hari &rarr; Misi &rarr; Objective &amp; Steps
+              </h3>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Klik pada Anak Tangga (Milestone) untuk membuka daftar hari, dan klik Misi untuk melihat Objective, Key Concepts, dan Steps.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setManualMilestones(roadmap.milestones);
+                setIsEditingActiveMilestones((prev) => !prev);
+              }}
+              className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-indigo-600 hover:bg-indigo-50"
+            >
+              {isEditingActiveMilestones ? 'Tutup Editor Milestone' : 'Edit Daftar Milestone Manual'}
+            </button>
+          </div>
+
+          {/* Inline Milestone Editor */}
+          {isEditingActiveMilestones && (
+            <div className="space-y-2.5 rounded-xl border border-indigo-100 bg-indigo-50/30 p-4">
+              {manualMilestones.map((m, idx) => (
+                <div key={m.id || idx} className="flex items-center gap-2">
+                  <span className="text-xs font-bold text-slate-500">#{idx + 1}</span>
+                  <input
+                    type="text"
+                    value={m.title}
+                    onChange={(e) => handleUpdateMilestoneTitle(m.id, e.target.value)}
+                    className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900"
+                  />
+                  {manualMilestones.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveManualMilestone(m.id)}
+                      className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              ))}
+              <div className="flex items-center gap-2 pt-1">
+                <input
+                  type="text"
+                  value={newMilestoneTitle}
+                  onChange={(e) => setNewMilestoneTitle(e.target.value)}
+                  placeholder="Tambah anak tangga baru..."
+                  className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                />
                 <button
                   type="button"
-                  onClick={() => {
-                    setManualMilestones(roadmap.milestones);
-                    setIsEditingActiveMilestones((prev) => !prev);
-                  }}
-                  className="text-xs font-semibold text-indigo-600 hover:text-indigo-800"
+                  onClick={handleAddManualMilestone}
+                  className="rounded-lg bg-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-300"
                 >
-                  {isEditingActiveMilestones ? 'Tutup Editor' : 'Edit Milestone Manual'}
+                  + Tambah
                 </button>
               </div>
+              <div className="flex justify-end pt-2">
+                <button
+                  type="button"
+                  onClick={handleSaveActiveMilestonesEdit}
+                  className="rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-indigo-700"
+                >
+                  Simpan &amp; Distribusikan Rentang Hari
+                </button>
+              </div>
+            </div>
+          )}
 
-              {isEditingActiveMilestones ? (
-                <div className="mt-3 space-y-2.5 rounded-xl border border-indigo-100 bg-white p-3.5">
-                  {manualMilestones.map((m, idx) => (
-                    <div key={m.id || idx} className="flex items-center gap-2">
-                      <span className="text-xs font-bold text-slate-400">#{idx + 1}</span>
-                      <input
-                        type="text"
-                        value={m.title}
-                        onChange={(e) => handleUpdateMilestoneTitle(m.id, e.target.value)}
-                        className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-900"
-                      />
-                      {manualMilestones.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveManualMilestone(m.id)}
-                          className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                  <div className="flex items-center gap-2 pt-1">
-                    <input
-                      type="text"
-                      value={newMilestoneTitle}
-                      onChange={(e) => setNewMilestoneTitle(e.target.value)}
-                      placeholder="Tambah anak tangga baru..."
-                      className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleAddManualMilestone}
-                      className="rounded-lg bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-200"
-                    >
-                      + Tambah
-                    </button>
-                  </div>
-                  <div className="flex justify-end pt-2">
-                    <button
-                      type="button"
-                      onClick={handleSaveActiveMilestonesEdit}
-                      className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700"
-                    >
-                      Simpan &amp; Distribusikan Rentang Hari
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <ol className="mt-3.5 space-y-3">
-                  {roadmap.milestones.map((ms) => {
-                    const isCurrent =
-                      currentDayNum >= ms.startDay && currentDayNum <= ms.endDay;
-                    const isPast = currentDayNum > ms.endDay;
+          {/* LEVEL 1: ANAK TANGGA (MILESTONES) */}
+          <ol className="space-y-4">
+            {roadmap.milestones.map((ms) => {
+              const isCurrentMs =
+                currentDayNum >= ms.startDay && currentDayNum <= ms.endDay;
+              const isPastMs = currentDayNum > ms.endDay;
+              const isMsExpanded = Boolean(expandedMilestones[ms.id]);
+              const milestoneDays = (roadmap.days || []).filter(
+                (d) => d.dayNumber >= ms.startDay && d.dayNumber <= ms.endDay
+              );
+              const activeStudyDaysCount = milestoneDays.filter(
+                (d) => !d.isRestDay
+              ).length;
 
-                    return (
-                      <li
-                        key={ms.id}
-                        className={`flex flex-col justify-between gap-2 rounded-xl border p-3.5 transition ${
-                          isCurrent
-                            ? 'border-indigo-300 bg-white shadow-sm ring-1 ring-indigo-100'
-                            : isPast
-                            ? 'border-emerald-200/80 bg-emerald-50/40'
-                            : 'border-slate-200/70 bg-white/70'
+              return (
+                <li
+                  key={ms.id}
+                  className={`overflow-hidden rounded-2xl border transition ${
+                    isCurrentMs
+                      ? 'border-indigo-300 bg-white shadow-sm ring-1 ring-indigo-100'
+                      : isPastMs
+                      ? 'border-emerald-200/90 bg-emerald-50/20'
+                      : 'border-slate-200/90 bg-white'
+                  }`}
+                >
+                  {/* Milestone Header (Click to Expand/Collapse Days) */}
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => toggleMilestoneExpand(ms.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        toggleMilestoneExpand(ms.id);
+                      }
+                    }}
+                    className="flex cursor-pointer flex-col justify-between gap-3 p-4 transition hover:bg-slate-50/80 sm:flex-row sm:items-center sm:p-5"
+                  >
+                    <div className="flex items-start gap-3.5">
+                      <span
+                        className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+                          isPastMs
+                            ? 'bg-emerald-600 text-white'
+                            : isCurrentMs
+                            ? 'bg-indigo-600 text-white'
+                            : 'bg-slate-200 text-slate-700'
                         }`}
                       >
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="flex items-start gap-3">
-                            <span
-                              className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
-                                isPast
-                                  ? 'bg-emerald-600 text-white'
-                                  : isCurrent
-                                  ? 'bg-indigo-600 text-white'
-                                  : 'bg-slate-200 text-slate-600'
-                              }`}
-                            >
-                              {isPast ? '✓' : ms.order}
+                        {isPastMs ? '✓' : ms.order}
+                      </span>
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h4 className="text-sm font-bold text-slate-900 sm:text-base">
+                            {ms.title}
+                          </h4>
+                          {isCurrentMs && (
+                            <span className="rounded-md bg-indigo-100 px-2 py-0.5 text-[10px] font-extrabold uppercase text-indigo-800">
+                              Fase Aktif
                             </span>
-                            <div>
+                          )}
+                          <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700">
+                            Hari {ms.startDay}–{ms.endDay} ({activeStudyDaysCount} Hari Aktif)
+                          </span>
+                        </div>
+                        {ms.description && (
+                          <p className="mt-1 text-xs text-slate-600">
+                            {ms.description}
+                          </p>
+                        )}
+                        {ms.measurableOutcome && (
+                          <p className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg bg-indigo-50/70 px-2.5 py-1 text-[11px] font-semibold text-indigo-900">
+                            <Target className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
+                            <span>{ms.measurableOutcome}</span>
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-2 self-end sm:self-center">
+                      <span className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-600">
+                        {isMsExpanded ? 'Tutup Hari' : `Lihat ${milestoneDays.length} Hari`}
+                      </span>
+                      {isMsExpanded ? (
+                        <ChevronUp className="h-4 w-4 text-slate-500" />
+                      ) : (
+                        <ChevronDown className="h-4 w-4 text-slate-500" />
+                      )}
+                    </div>
+                  </div>
+
+                  {/* LEVEL 2: DAFTAR HARI DI DALAM MILESTONE INI */}
+                  {isMsExpanded && (
+                    <div className="border-t border-slate-200/80 bg-slate-50/60 p-4 space-y-2.5">
+                      {milestoneDays.map((dayObj) => {
+                        const isDayExpanded = Boolean(expandedDays[dayObj.dayNumber]);
+                        const isToday = Number(dayObj.dayNumber) === currentDayNum;
+                        const dayQuests = (dayObj.quests || []).map((q) =>
+                          normalizeQuest(q)
+                        );
+                        const doneQuestsCount = dayQuests.filter(
+                          (q) => q.completed
+                        ).length;
+
+                        return (
+                          <div
+                            key={dayObj.dayNumber}
+                            className={`rounded-xl border transition ${
+                              isToday
+                                ? 'border-indigo-300 bg-white shadow-xs'
+                                : 'border-slate-200/80 bg-white/90'
+                            }`}
+                          >
+                            {/* Day Header (Click to Expand/Collapse Quests of that Day) */}
+                            <div
+                              role="button"
+                              tabIndex={0}
+                              onClick={() => toggleDayExpand(dayObj.dayNumber)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  toggleDayExpand(dayObj.dayNumber);
+                                }
+                              }}
+                              className="flex cursor-pointer flex-wrap items-center justify-between gap-2 px-4 py-3 hover:bg-slate-50"
+                            >
                               <div className="flex flex-wrap items-center gap-2">
-                                <p className="text-xs font-bold text-slate-900 sm:text-sm">
-                                  {ms.title}
-                                </p>
-                                {isCurrent && (
-                                  <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-[10px] font-bold uppercase text-indigo-700">
-                                    Fase Aktif
+                                <span
+                                  className={`rounded-lg px-2.5 py-0.5 text-xs font-bold ${
+                                    isToday
+                                      ? 'bg-indigo-600 text-white'
+                                      : 'bg-slate-100 text-slate-800'
+                                  }`}
+                                >
+                                  Hari ke-{dayObj.dayNumber} ({dayObj.dayName})
+                                </span>
+
+                                {isToday && (
+                                  <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-extrabold uppercase text-amber-900">
+                                    Hari Ini
+                                  </span>
+                                )}
+
+                                {dayObj.isRestDay ? (
+                                  <span className="rounded-full bg-sky-100 px-2.5 py-0.5 text-[11px] font-bold text-sky-800">
+                                    ☕ Rest / Recovery Day
+                                  </span>
+                                ) : (
+                                  <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
+                                    ⏱️ {dayObj.targetMinutes} Menit • {dayQuests.length} Misi
                                   </span>
                                 )}
                               </div>
-                              {ms.description && (
-                                <p className="mt-1 text-xs text-slate-600">
-                                  {ms.description}
-                                </p>
-                              )}
-                              {ms.measurableOutcome && (
-                                <p className="mt-1.5 flex items-start gap-1.5 rounded-lg bg-indigo-50/60 px-2.5 py-1.5 text-[11px] font-semibold text-indigo-900">
-                                  <Target className="mt-0.5 h-3.5 w-3.5 shrink-0 text-indigo-600" />
-                                  <span>{ms.measurableOutcome}</span>
-                                </p>
-                              )}
+
+                              <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
+                                <span>
+                                  {doneQuestsCount}/{dayQuests.length} Selesai
+                                </span>
+                                {isDayExpanded ? (
+                                  <ChevronUp className="h-4 w-4" />
+                                ) : (
+                                  <ChevronDown className="h-4 w-4" />
+                                )}
+                              </div>
                             </div>
+
+                            {/* LEVEL 3: DAFTAR MISI HARIAN DI HARI TERSEBUT */}
+                            {isDayExpanded && (
+                              <div className="border-t border-slate-100 bg-slate-50/40 p-3.5 space-y-2.5">
+                                {dayQuests.map((q) => {
+                                  const isQExpanded =
+                                    expandedQuests[q.id] !== undefined
+                                      ? Boolean(expandedQuests[q.id])
+                                      : true; // Default expanded inside day inspection so hierarchy is directly visible
+                                  const qSteps = Array.isArray(q.steps) ? q.steps : [];
+                                  const qStepsDone = qSteps.filter((s) => s.completed).length;
+
+                                  return (
+                                    <div
+                                      key={q.id}
+                                      className="rounded-xl border border-slate-200/90 bg-white p-3.5 shadow-2xs"
+                                    >
+                                      <div
+                                        role="button"
+                                        tabIndex={0}
+                                        onClick={() => toggleQuestExpand(q.id)}
+                                        onKeyDown={(e) => {
+                                          if (e.key === 'Enter' || e.key === ' ') {
+                                            e.preventDefault();
+                                            toggleQuestExpand(q.id);
+                                          }
+                                        }}
+                                        className="flex cursor-pointer items-start justify-between gap-2"
+                                      >
+                                        <div>
+                                          <p className="text-xs font-bold text-slate-900 sm:text-sm">
+                                            {q.completed ? '✓ ' : '• '}
+                                            {q.title}
+                                          </p>
+                                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                            <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                                              ⏱️ {q.estimatedMinutes} Menit
+                                            </span>
+                                            <span className="rounded bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
+                                              ⚡ +{q.xp} XP
+                                            </span>
+                                            {qSteps.length > 0 && (
+                                              <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                                                <ListChecks className="h-3 w-3" />
+                                                Steps: {qStepsDone}/{qSteps.length}
+                                              </span>
+                                            )}
+                                          </div>
+                                        </div>
+
+                                        <button
+                                          type="button"
+                                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
+                                        >
+                                          <span>{isQExpanded ? 'Tutup' : 'Rincian'}</span>
+                                          {isQExpanded ? (
+                                            <ChevronUp className="h-3 w-3" />
+                                          ) : (
+                                            <ChevronDown className="h-3 w-3" />
+                                          )}
+                                        </button>
+                                      </div>
+
+                                      {/* LEVEL 4: RINCIAN OBJECTIVE, KEY CONCEPTS & STEPS */}
+                                      {isQExpanded && (
+                                        <div className="mt-3 space-y-2.5 border-t border-slate-100 pt-3">
+                                          <div className="rounded-lg bg-indigo-50/50 p-2.5 text-xs">
+                                            <p className="font-bold text-indigo-900">
+                                              🎯 Objective:
+                                            </p>
+                                            <p className="mt-0.5 text-slate-700">
+                                              {q.objective}
+                                            </p>
+                                          </div>
+
+                                          {Array.isArray(q.keyConcepts) &&
+                                            q.keyConcepts.length > 0 && (
+                                              <div className="flex flex-wrap items-center gap-1.5">
+                                                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500">
+                                                  <Tag className="h-3 w-3 text-indigo-600" />
+                                                  Key Concepts:
+                                                </span>
+                                                {q.keyConcepts.map((kc, kIdx) => (
+                                                  <span
+                                                    key={kIdx}
+                                                    className="rounded border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-800"
+                                                  >
+                                                    {kc}
+                                                  </span>
+                                                ))}
+                                              </div>
+                                            )}
+
+                                          {qSteps.length > 0 && (
+                                            <div>
+                                              <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                                                Langkah Kerja Mikro (Steps):
+                                              </p>
+                                              <ul className="space-y-1">
+                                                {qSteps.map((st, stIdx) => (
+                                                  <li
+                                                    key={st.id || stIdx}
+                                                    className={`flex items-start gap-2 rounded-lg border px-2.5 py-1.5 text-xs ${
+                                                      st.completed
+                                                        ? 'border-emerald-200 bg-emerald-50/50 text-slate-500 line-through'
+                                                        : 'border-slate-200 bg-slate-50/60 text-slate-800'
+                                                    }`}
+                                                  >
+                                                    <input
+                                                      type="checkbox"
+                                                      checked={Boolean(st.completed)}
+                                                      onChange={() =>
+                                                        onToggleQuestStep &&
+                                                        onToggleQuestStep(
+                                                          q.id,
+                                                          st.id,
+                                                          dayObj.dayNumber
+                                                        )
+                                                      }
+                                                      className="mt-0.5 h-3.5 w-3.5 cursor-pointer rounded border-slate-300 text-indigo-600"
+                                                    />
+                                                    <span className="flex-1">
+                                                      <strong>Langkah {stIdx + 1}:</strong>{' '}
+                                                      {st.text}
+                                                    </span>
+                                                  </li>
+                                                ))}
+                                              </ul>
+                                            </div>
+                                          )}
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
                           </div>
-
-                          <span className="shrink-0 rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-700">
-                            Hari {ms.startDay}–{ms.endDay}
-                          </span>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ol>
-              )}
-            </div>
-
-            {/* Right: Pratinjau Jadwal Hari & Explorer (5 cols) */}
-            <div className="flex flex-col justify-between rounded-xl border border-slate-200/80 bg-slate-50/50 p-4 sm:p-5 lg:col-span-5">
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-700">
-                    <ChevronRight className="h-4 w-4 text-indigo-600" />
-                    Pratinjau Jadwal Harian
-                  </h3>
-                  <div className="flex items-center gap-1.5 text-xs">
-                    <span className="text-slate-500">Lihat Hari:</span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={totalDaysNum}
-                      value={previewDayNumber}
-                      onChange={(e) =>
-                        setPreviewDayNumber(
-                          Math.min(
-                            totalDaysNum,
-                            Math.max(1, Number(e.target.value) || 1)
-                          )
-                        )
-                      }
-                      className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-center text-xs font-bold text-indigo-700"
-                    />
-                    <span className="text-slate-400">/ {totalDaysNum}</span>
-                  </div>
-                </div>
-
-                {inspectedDayObj ? (
-                  <div className="mt-3.5 rounded-xl border border-slate-200/90 bg-white p-4 shadow-sm">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-indigo-700">
-                        Hari ke-{inspectedDayObj.dayNumber} ({inspectedDayObj.dayName})
-                      </span>
-                      {inspectedDayObj.isRestDay ? (
-                        <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-sky-800">
-                          Rest / Recovery Day
-                        </span>
-                      ) : (
-                        <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
-                          Target {inspectedDayObj.targetMinutes} Menit
-                        </span>
-                      )}
+                        );
+                      })}
                     </div>
-
-                    <p className="mt-1.5 text-xs font-bold text-slate-800">
-                      Tahap: {inspectedDayObj.milestoneTitle}
-                    </p>
-
-                    <ul className="mt-3 space-y-2.5 border-t border-slate-100 pt-2.5">
-                      {inspectedDayObj.quests.map((q) => (
-                        <li
-                          key={q.id}
-                          className="rounded-lg bg-slate-50 p-2.5 text-xs text-slate-700"
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <span className="font-semibold text-slate-900">
-                              • {q.title}
-                            </span>
-                            <span className="shrink-0 rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">
-                              {q.estimatedMinutes}m • +{q.xp}XP
-                            </span>
-                          </div>
-                          {q.measurableTarget && (
-                            <p className="mt-1 text-[11px] text-slate-500">
-                              🎯 {q.measurableTarget}
-                            </p>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
-              </div>
-
-              <div className="mt-4 border-t border-slate-200/70 pt-3">
-                {currentDayNum < totalDaysNum ? (
-                  <button
-                    type="button"
-                    onClick={onAdvanceDay}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-indigo-600"
-                  >
-                    <FastForward className="h-4 w-4" />
-                    {currentDayObj?.isRestDay
-                      ? `Lewati Rest Day & Lanjut ke Hari ke-${currentDayNum + 1} (Streak Aman)`
-                      : `Maju ke Hari Berikutnya (Hari ke-${currentDayNum + 1} / ${totalDaysNum})`}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setShowConfirmRegenerate(true)}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-indigo-700"
-                  >
-                    <RefreshCw className="h-4 w-4" />
-                    Buat Jadwal Roadmap Baru
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
         </div>
       )}
 
@@ -624,13 +798,13 @@ export default function SmartRoadmapPlanner({
               <div>
                 <p className="text-xs font-bold text-indigo-950 sm:text-sm">
                   {activeApiKey.source !== 'none'
-                    ? '✅ Gemini AI Aktif — Siap Menyusun Langkah Konkret & Target Terukur!'
+                    ? '✅ Gemini AI Aktif — Siap Menyusun Objective, Steps & Key Concepts!'
                     : '💡 Hubungkan Gemini API Key Kamu untuk Kurikulum AI yang Lebih Konkret & Terukur'}
                 </p>
                 <p className="mt-0.5 text-xs text-indigo-800">
                   {activeApiKey.source !== 'none'
-                    ? 'Gemini akan memecah Tujuan Akhir dan PDF kamu menjadi fase, sub-modul spesifik, dan indikator angka yang jelas.'
-                    : 'Klik tombol "Atur Gemini API Key" di sebelah kanan untuk memasukkan key kamu (atau langsung Generate dengan Local Smart Fallback).'}
+                    ? 'Gemini akan memecah Tujuan Akhir dan PDF kamu menjadi fase, misi harian, objective, dan 2–4 langkah mikro.'
+                    : 'Klik tombol "Atur Gemini API Key" di sebelah kanan (atau langsung Generate dengan Local Smart Fallback yang tetap mendukung Objective & Steps).'}
                 </p>
               </div>
             </div>
@@ -704,7 +878,7 @@ export default function SmartRoadmapPlanner({
                 <Upload className="h-6 w-6 text-indigo-600" />
                 <span className="mt-1.5 text-xs font-bold text-slate-700">
                   {isParsingPdf
-                    ? 'Mengekstrak teks PDF di browser...'
+                    ? 'Mengekstrak teks & konsep PDF...'
                     : pdfMeta
                     ? `Ganti File PDF (${pdfMeta.fileName})`
                     : 'Klik untuk Pilih File .PDF'}
@@ -741,7 +915,7 @@ export default function SmartRoadmapPlanner({
                     </p>
                   ) : (
                     <p className="mt-1 line-clamp-2 text-[11px] text-emerald-800">
-                      Cuplikan: &ldquo;{pdfMeta.text.slice(0, 140)}...&rdquo;
+                      Key Concepts terdeteksi: {(pdfMeta.extractedConcepts || []).slice(0, 6).join(', ')}
                     </p>
                   )}
                 </div>
@@ -751,7 +925,6 @@ export default function SmartRoadmapPlanner({
 
           {/* (d) Target Durasi Belajar per Hari & (e) Jangka Waktu Total Hari TANPA LIMIT */}
           <div className="grid grid-cols-1 gap-6 rounded-xl border border-slate-200/80 bg-slate-50/60 p-4 sm:p-5 lg:grid-cols-12">
-            {/* Target Menit / Hari */}
             <div className="lg:col-span-5">
               <label className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-700">
                 <Clock className="h-3.5 w-3.5 text-indigo-600" />
@@ -785,19 +958,14 @@ export default function SmartRoadmapPlanner({
               </div>
             </div>
 
-            {/* Jangka Waktu Total Hari (Tanpa Limit — Mendukung 3-5+ Bulan atau Bebas) */}
             <div className="lg:col-span-7">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-700">
                   <Calendar className="h-3.5 w-3.5 text-indigo-600" />
                   5. Jangka Waktu Total (Bebas Tanpa Limit): {formatDurationDaysLabel(durationDays)}
                 </label>
-                <span className="text-[11px] font-semibold text-indigo-700">
-                  Mendukung 3–5+ Bulan / Jangka Panjang
-                </span>
               </div>
 
-              {/* Preset Bulan (2 Minggu s/d 6 Bulan) */}
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {DURATION_DAY_PRESETS.map((preset) => (
                   <button
@@ -860,10 +1028,10 @@ export default function SmartRoadmapPlanner({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                  6. Referensi Anak Tangga / Fase Utama (Bisa Diedit Manual atau Diperkaya oleh Gemini AI)
+                  6. Referensi Anak Tangga / Fase Utama (Mendukung Mode Manual &amp; Gemini AI)
                 </h3>
                 <p className="text-[11px] text-slate-500">
-                  Jika Gemini AI aktif, AI akan memecah dan mempertajam fase-fase ini menjadi sub-modul harian yang konkret &amp; terukur.
+                  Baik menggunakan Gemini AI maupun Mode Manual (Fallback Lokal), setiap misi otomatis dilengkapi Objective, Key Concepts, dan 2–4 Steps.
                 </p>
               </div>
               <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
@@ -940,10 +1108,10 @@ export default function SmartRoadmapPlanner({
             >
               <CheckCircle2 className="h-4 w-4" />
               {isGenerating
-                ? 'Menyusun Kurikulum Konkret dengan Gemini AI...'
+                ? 'Menyusun Objective, Steps & Key Concepts...'
                 : activeApiKey.source !== 'none'
                 ? `Generate Jadwal ${durationDays} Hari dengan Gemini AI (One-Shot)`
-                : `Generate Jadwal ${durationDays} Hari (Mode Lokal)`}
+                : `Generate Jadwal ${durationDays} Hari (Mode Lokal Lengkap)`}
             </button>
           </div>
 

@@ -1,7 +1,6 @@
 /**
  * Client-side PDF Text Extractor using pdfjs-dist
- * Extracts text from uploaded .pdf files in the browser, detects empty/diagram-only PDFs,
- * and derives candidate learning topics for milestones.
+ * Extracts text, candidate milestone topics, and technical keyConcepts from uploaded .pdf files.
  */
 
 let pdfjsLibPromise = null;
@@ -22,20 +21,57 @@ async function getPdfJs() {
   return pdfjsLibPromise;
 }
 
+const STOPWORDS = new Set([
+  'yang', 'dan', 'atau', 'untuk', 'dengan', 'dari', 'pada', 'dalam', 'adalah',
+  'akan', 'dapat', 'sebagai', 'oleh', 'tidak', 'ini', 'itu', 'juga', 'serta',
+  'the', 'and', 'for', 'with', 'from', 'that', 'this', 'are', 'was', 'were',
+  'have', 'has', 'had', 'not', 'but', 'you', 'all', 'can', 'her', 'his', 'one',
+  'our', 'out', 'day', 'get', 'use', 'how', 'new', 'now', 'way', 'may', 'bab',
+  'modul', 'halaman', 'bagian', 'tahap', 'minggu', 'chapter', 'module', 'page',
+]);
+
+/**
+ * Extracts technical keywords / key concepts from raw PDF text.
+ * @param {string} rawText
+ * @param {number} [maxConcepts=24]
+ * @returns {string[]}
+ */
+export function extractKeyConceptsFromText(rawText, maxConcepts = 24) {
+  if (!rawText || rawText.trim().length < 20) {
+    return [];
+  }
+
+  const tokens = rawText
+    .replace(/[^a-zA-Z0-9+#._/-]+/g, ' ')
+    .split(/\s+/)
+    .map((t) => t.replace(/^[._/-]+|[._/-]+$/g, '').trim())
+    .filter(
+      (t) =>
+        t.length >= 4 &&
+        t.length <= 28 &&
+        !/^\d+$/.test(t) &&
+        !STOPWORDS.has(t.toLowerCase())
+    );
+
+  const freq = new Map();
+  const displayForm = new Map();
+  for (const token of tokens) {
+    const lower = token.toLowerCase();
+    freq.set(lower, (freq.get(lower) || 0) + 1);
+    if (!displayForm.has(lower)) {
+      displayForm.set(lower, token);
+    }
+  }
+
+  return Array.from(freq.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, maxConcepts)
+    .map(([lower]) => displayForm.get(lower));
+}
+
 /**
  * Extracts text and metadata from a PDF File object in the browser.
  * Never throws on scanned/diagram PDFs; instead returns isEmptyOrMinimal = true for safe fallback.
- *
- * @param {File} file
- * @returns {Promise<{
- *   fileName: string,
- *   pageCount: number,
- *   text: string,
- *   wordCount: number,
- *   isEmptyOrMinimal: boolean,
- *   extractedTopics: string[],
- *   warningMessage: string | null
- * }>}
  */
 export async function extractPdfTextFromFile(file) {
   if (!file) {
@@ -69,6 +105,7 @@ export async function extractPdfTextFromFile(file) {
     const isEmptyOrMinimal = wordCount < 25;
 
     const extractedTopics = extractCandidateTopics(fullText);
+    const extractedConcepts = extractKeyConceptsFromText(fullText);
 
     return {
       fileName: file.name,
@@ -77,8 +114,9 @@ export async function extractPdfTextFromFile(file) {
       wordCount,
       isEmptyOrMinimal,
       extractedTopics,
+      extractedConcepts,
       warningMessage: isEmptyOrMinimal
-        ? 'Teks PDF kosong atau sangat sedikit (kemungkinan berupa scan gambar/diagram). Mode Fallback Aman diaktifkan: kamu tetap bisa mengedit Anak Tangga (Milestones) secara manual.'
+        ? 'Teks PDF kosong atau sangat sedikit (kemungkinan berupa scan gambar/diagram). Mode Fallback Aman diaktifkan: template objective & steps tetap dibuat otomatis.'
         : null,
     };
   } catch (error) {
@@ -90,6 +128,7 @@ export async function extractPdfTextFromFile(file) {
       wordCount: 0,
       isEmptyOrMinimal: true,
       extractedTopics: [],
+      extractedConcepts: [],
       warningMessage:
         'Tidak dapat membaca teks dari PDF ini (file terenkripsi atau berupa gambar/diagram). Mode Fallback Aman diaktifkan secara otomatis.',
     };
@@ -106,7 +145,6 @@ export function extractCandidateTopics(rawText) {
     return [];
   }
 
-  // Split by common sentence or bullet boundaries
   const segments = rawText
     .split(/(?:[\r\n]+|[•●▪]|(?:\b(?:Bab|Chapter|Modul|Module|Bagian|Tahap|Minggu|Week)\s+\d+[:.-]?))/i)
     .map((s) => s.trim())
@@ -128,7 +166,6 @@ export function extractCandidateTopics(rawText) {
     return uniqueTopics;
   }
 
-  // Fallback chunking by words if text is one continuous paragraph
   const words = rawText.split(/\s+/).filter(Boolean);
   if (words.length < 30) return [];
 

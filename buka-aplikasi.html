@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Game of Life — AI Roadmap Planner & Good Habits Dashboard</title>
+    <title>Game of Life — AI Roadmap Planner & Expandable Quests</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -19,7 +19,6 @@
         },
       };
     </script>
-    <!-- PDF.js (pdfjs-dist CDN build for client-side PDF extraction) -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
     <script>
       if (window.pdfjsLib) {
@@ -38,7 +37,178 @@
       const { useState, useEffect, useCallback } = React;
 
       // ============================================================================
-      // 1. GAMIFICATION, HABITS & LOCALSTORAGE UTILS
+      // 1. QUEST DETAIL HELPERS (src/utils/questDetails.js)
+      // ============================================================================
+      const MAX_STEPS_PER_QUEST = 4;
+      const TITLE_STOPWORDS = new Set([
+        'fase', 'tahap', 'bagian', 'sesi', 'hari', 'dan', 'atau', 'yang', 'untuk', 'dengan',
+        'dari', 'pada', 'dalam', 'serta', 'the', 'and', 'for', 'with', 'of', 'to', 'in',
+        'penguasaan', 'komponen', 'inti', 'latihan', 'terstruktur', 'implementasi', 'proyek',
+        'nyata', 'pemecahan', 'masalah', 'evaluasi', 'pengujian', 'akhir', 'finalisasi',
+        'target', 'fondasi', 'pemetaan', 'kurikulum', 'setup', 'dasar', 'konsep', 'materi',
+        'pelajari', 'praktik', 'review', 'menjadi', 'membangun', 'meluncurkan', 'mandiri',
+        'utama', 'tujuan', 'menguasai', 'bulan', 'minggu',
+      ]);
+
+      function deriveConceptsFromTitle(title = '', max = 3) {
+        const words = String(title)
+          .replace(/[—–:()[\]#"'.,/\\|]+/g, ' ')
+          .split(/\s+/)
+          .map((w) => w.trim())
+          .filter(
+            (w) =>
+              w.length >= 3 &&
+              !/^\d+$/.test(w) &&
+              !TITLE_STOPWORDS.has(w.toLowerCase())
+          );
+        const unique = [];
+        for (const w of words) {
+          if (!unique.some((u) => u.toLowerCase() === w.toLowerCase())) {
+            unique.push(w);
+          }
+          if (unique.length >= max) break;
+        }
+        return unique;
+      }
+
+      function normalizeSteps(questId, rawSteps = []) {
+        if (!Array.isArray(rawSteps)) return [];
+        return rawSteps
+          .map((step) => (typeof step === 'string' ? { text: step } : step || {}))
+          .filter((step) => step.text && String(step.text).trim())
+          .slice(0, MAX_STEPS_PER_QUEST)
+          .map((step, idx) => ({
+            id: step.id || `${questId}-s${idx + 1}`,
+            text: String(step.text).trim(),
+            completed: Boolean(step.completed),
+          }));
+      }
+
+      function buildFallbackQuestDetail({
+        questId,
+        type = 'custom',
+        topic = '',
+        title = '',
+        minutes = 30,
+        concepts = [],
+        measurableTarget = '',
+        isContinuation = false,
+      }) {
+        const safeTopic = (topic || title || 'materi hari ini').trim();
+        const mins = Math.max(5, Number(minutes) || 30);
+        const keyConcepts = (Array.isArray(concepts) && concepts.length > 0
+          ? concepts
+          : deriveConceptsFromTitle(safeTopic)
+        ).slice(0, 5);
+        const focus = keyConcepts.slice(0, 2).join(' & ');
+
+        let objective = '';
+        let stepTexts = [];
+
+        switch (type) {
+          case 'study':
+            objective = `Memahami konsep inti "${safeTopic}"${
+              focus ? ` (fokus: ${focus})` : ''
+            } dan menghasilkan catatan ringkas berisi minimal 3 poin kunci.`;
+            stepTexts = [
+              `Pelajari materi "${safeTopic}" selama ±${Math.max(5, Math.round(mins * 0.5))} menit dan tandai bagian penting.`,
+              `Tulis ringkasan 3–5 poin kunci${focus ? ` tentang ${focus}` : ''} dengan bahasamu sendiri.`,
+            ];
+            if (mins >= 20) {
+              stepTexts.push('Buat 1 contoh sederhana / analogi untuk menguji pemahamanmu.');
+            }
+            break;
+          case 'practice':
+            objective = `Menerapkan "${safeTopic}" secara langsung dan menghasilkan 1 output latihan nyata yang selesai/berjalan.`;
+            stepTexts = [
+              `Siapkan lingkungan / kerangka latihan untuk "${safeTopic}" (±${Math.max(3, Math.round(mins * 0.2))} menit).`,
+              `Kerjakan latihan inti${keyConcepts[0] ? ` yang mempraktikkan ${keyConcepts[0]}` : ''} sampai menghasilkan output.`,
+              'Uji hasil latihan dan catat 1 kendala yang ditemui beserta solusinya.',
+            ];
+            break;
+          case 'review':
+            objective = 'Memverifikasi pemahaman sesi hari ini dan mencatat progres terukur untuk sesi berikutnya.';
+            stepTexts = [
+              `Jawab 3 pertanyaan uji mandiri tentang "${safeTopic}" tanpa melihat catatan.`,
+              'Cocokkan jawaban dengan catatan dan tandai bagian yang belum dikuasai.',
+              'Tulis 1 rencana perbaikan konkret untuk sesi berikutnya.',
+            ];
+            break;
+          case 'rest':
+            objective = 'Pemulihan energi tanpa kehilangan momentum (opsional, Daily Strike tetap aman).';
+            stepTexts = [
+              `Baca ulang 1 halaman catatan "${safeTopic}" (±10 menit).`,
+              'Istirahat aktif: jalan kaki atau peregangan ringan.',
+            ];
+            break;
+          default:
+            objective =
+              (measurableTarget || '').replace(/^Target Terukur:\s*/i, '').trim() ||
+              `Menyelesaikan "${safeTopic}" sesuai target dalam ±${mins} menit.`;
+            stepTexts = [
+              'Siapkan bahan / alat yang dibutuhkan untuk misi ini.',
+              `Kerjakan inti misi "${safeTopic}" dengan fokus penuh.`,
+              'Periksa hasil akhir dan pastikan target tercapai.',
+            ];
+            break;
+        }
+
+        if (isContinuation) {
+          stepTexts = ['Review singkat hasil sesi sebelumnya (±5 menit).', ...stepTexts];
+        }
+
+        return {
+          objective,
+          steps: normalizeSteps(questId, stepTexts),
+          keyConcepts,
+        };
+      }
+
+      function normalizeQuest(quest) {
+        if (!quest || typeof quest !== 'object') return quest;
+        const id = quest.id || `quest-${Date.now()}`;
+        const hasSteps = Array.isArray(quest.steps) && quest.steps.length > 0;
+        const hasObjective = typeof quest.objective === 'string' && quest.objective.trim();
+        const hasConcepts = Array.isArray(quest.keyConcepts) && quest.keyConcepts.length > 0;
+
+        if (hasSteps && hasObjective && hasConcepts) {
+          return { ...quest, id, steps: normalizeSteps(id, quest.steps) };
+        }
+
+        const fallback = buildFallbackQuestDetail({
+          questId: id,
+          type: quest.isOptional ? 'rest' : 'custom',
+          title: quest.title,
+          minutes: quest.estimatedMinutes,
+          measurableTarget: quest.measurableTarget,
+          concepts: hasConcepts ? quest.keyConcepts : [],
+        });
+
+        return {
+          ...quest,
+          id,
+          objective: hasObjective ? quest.objective : fallback.objective,
+          steps: hasSteps ? normalizeSteps(id, quest.steps) : fallback.steps,
+          keyConcepts: hasConcepts ? quest.keyConcepts.slice(0, 5) : fallback.keyConcepts,
+        };
+      }
+
+      function cloneQuest(quest, { reset = false } = {}) {
+        const normalized = normalizeQuest(quest);
+        return {
+          ...normalized,
+          completed: reset ? false : Boolean(normalized.completed),
+          completedAt: reset ? null : normalized.completedAt || null,
+          steps: (normalized.steps || []).map((s) => ({
+            ...s,
+            completed: reset ? false : Boolean(s.completed),
+          })),
+          keyConcepts: [...(normalized.keyConcepts || [])],
+        };
+      }
+
+      // ============================================================================
+      // 2. GAMIFICATION, SUB-TASK STEPS, HABITS & LOCALSTORAGE UTILS
       // ============================================================================
       const STORAGE_KEY = 'game_of_life_mvp_v1';
       const LOCAL_API_KEY_STORAGE = 'game_of_life_gemini_api_key_v1';
@@ -227,6 +397,45 @@
         };
       }
 
+      function toggleQuestStep(state, questId, stepId, dayNumber = null) {
+        const toggleStepInQuestList = (questList = []) =>
+          questList.map((q) => {
+            if (q.id !== questId) return q;
+            const normalized = normalizeQuest(q);
+            const updatedSteps = (normalized.steps || []).map((s) =>
+              s.id === stepId ? { ...s, completed: !s.completed } : s
+            );
+            return { ...normalized, steps: updatedSteps };
+          });
+
+        const currentDayNum = Number(state.roadmap?.currentDay) || 1;
+        const isCurrentDayTarget =
+          dayNumber === null || Number(dayNumber) === currentDayNum;
+
+        const updatedQuests = isCurrentDayTarget
+          ? toggleStepInQuestList(state.quests)
+          : state.quests;
+
+        let updatedRoadmap = state.roadmap;
+        if (updatedRoadmap && Array.isArray(updatedRoadmap.days)) {
+          const targetDay = dayNumber !== null ? Number(dayNumber) : currentDayNum;
+          updatedRoadmap = {
+            ...updatedRoadmap,
+            days: updatedRoadmap.days.map((dayObj) =>
+              Number(dayObj.dayNumber) !== targetDay
+                ? dayObj
+                : { ...dayObj, quests: toggleStepInQuestList(dayObj.quests) }
+            ),
+          };
+        }
+
+        return {
+          ...state,
+          quests: updatedQuests,
+          roadmap: updatedRoadmap,
+        };
+      }
+
       function toggleQuestCompletion(state, questId) {
         const targetQuest = state.quests.find((q) => q.id === questId);
         if (!targetQuest) return { nextState: state, event: null };
@@ -235,11 +444,15 @@
         const currentDate = state.currentDate;
         const prevXpStats = calculateXpStats(state.totalXp);
 
-        const updatedQuests = state.quests.map((q) =>
-          q.id === questId
-            ? { ...q, completed: isCompleting, completedAt: isCompleting ? currentDate : null }
-            : q
-        );
+        const updatedQuests = state.quests.map((q) => {
+          if (q.id !== questId) return q;
+          const normalized = normalizeQuest(q);
+          return {
+            ...normalized,
+            completed: isCompleting,
+            completedAt: isCompleting ? currentDate : null,
+          };
+        });
 
         const updatedRoadmap = syncQuestsToRoadmap(state.roadmap, updatedQuests);
 
@@ -473,7 +686,7 @@
         });
 
         let nextRoadmap = activeRoadmap;
-        let nextQuests = state.quests.map((q) => ({ ...q, completed: false, completedAt: null }));
+        let nextQuests = state.quests.map((q) => cloneQuest(q, { reset: true }));
 
         if (
           activeRoadmap &&
@@ -488,7 +701,7 @@
             (d) => Number(d.dayNumber) === nextDayNum
           );
           if (targetDayObj) {
-            nextQuests = targetDayObj.quests.map((q) => ({ ...q }));
+            nextQuests = targetDayObj.quests.map((q) => cloneQuest(q));
             nextRoadmap = { ...activeRoadmap, currentDay: nextDayNum };
           }
         }
@@ -528,7 +741,11 @@
 
       function applyRoadmapToState(state, roadmap) {
         if (!roadmap || !Array.isArray(roadmap.days) || roadmap.days.length === 0) return state;
-        const day1 = roadmap.days[0];
+        const normalizedDays = roadmap.days.map((d) => ({
+          ...d,
+          quests: (d.quests || []).map((q) => cloneQuest(q)),
+        }));
+        const day1 = normalizedDays[0];
         return {
           ...state,
           currentDate: day1.dateISO || state.currentDate,
@@ -537,8 +754,8 @@
             title: roadmap.endGoalTitle || state.endGoal.title,
             updatedAt: day1.dateISO || state.currentDate,
           },
-          quests: day1.quests.map((q) => ({ ...q })),
-          roadmap: { ...roadmap, currentDay: 1 },
+          quests: day1.quests.map((q) => cloneQuest(q)),
+          roadmap: { ...roadmap, currentDay: 1, days: normalizedDays },
         };
       }
 
@@ -561,36 +778,52 @@
           roadmap: null,
           habits: getDefaultHabits(),
           quests: [
-            {
+            normalizeQuest({
               id: 'quest-1',
               title: 'Deep Work Coding: Implementasi 2 Komponen Fitur Utama & Unit Test',
-              measurableTarget: 'Target Terukur: 2 komponen selesai & berjalan tanpa error di browser',
+              objective: 'Menyelesaikan 2 komponen UI interaktif beserta state management dan memastikannya lulus uji tanpa error.',
+              steps: [
+                { id: 'quest-1-s1', text: 'Rancang struktur props dan state untuk kedua komponen (±10 menit).', completed: false },
+                { id: 'quest-1-s2', text: 'Tulis kode implementasi komponen dan sambungkan event handler utama (±25 menit).', completed: false },
+                { id: 'quest-1-s3', text: 'Jalankan pengujian interaksi dan pastikan 0 error di console (±10 menit).', completed: false },
+              ],
+              keyConcepts: ['Component State', 'Modular UI', 'Unit Testing'],
               estimatedMinutes: 45,
               xp: 50,
               category: 'Intelligence',
               completed: false,
               completedAt: null,
-            },
-            {
+            }),
+            normalizeQuest({
               id: 'quest-2',
               title: 'Bedah Arsitektur & Catat 5 Poin Penting Dokumentasi Teknis',
-              measurableTarget: 'Target Terukur: Minimal 5 poin arsitektur tercatat rapi di dokumen',
+              objective: 'Memahami alur data sistem dan menghasilkan rangkuman 5 poin arsitektur yang siap dipraktikkan.',
+              steps: [
+                { id: 'quest-2-s1', text: 'Baca bagian inti dokumentasi teknis tanpa distraksi (±15 menit).', completed: false },
+                { id: 'quest-2-s2', text: 'Rangkum 5 poin arsitektur dan buat 1 catatan alur singkat (±10 menit).', completed: false },
+              ],
+              keyConcepts: ['System Architecture', 'Data Flow', 'Technical Docs'],
               estimatedMinutes: 25,
               xp: 30,
               category: 'Wisdom',
               completed: false,
               completedAt: null,
-            },
-            {
+            }),
+            normalizeQuest({
               id: 'quest-3',
               title: 'Latihan Problem Solving / Refactoring Kode (1 Studi Kasus)',
-              measurableTarget: 'Target Terukur: 1 fungsi/algoritma selesai dioptimasi dan diuji',
+              objective: 'Meningkatkan kualitas kode dengan me-refactor 1 modul agar lebih bersih, modular, dan mudah dirawat.',
+              steps: [
+                { id: 'quest-3-s1', text: 'Identifikasi 1 fungsi/modul yang berulang atau kurang efisien.', completed: false },
+                { id: 'quest-3-s2', text: 'Pisahkan logika ke fungsi helper murni dan uji dengan contoh input.', completed: false },
+              ],
+              keyConcepts: ['Clean Code', 'Refactoring', 'Algorithm'],
               estimatedMinutes: 20,
               xp: 25,
               category: 'Discipline',
               completed: false,
               completedAt: null,
-            },
+            }),
           ],
         };
       }
@@ -613,6 +846,23 @@
             currentDate,
           });
 
+          const normalizedQuests = Array.isArray(parsed.quests)
+            ? parsed.quests.map((q) => normalizeQuest(q))
+            : fallback.quests;
+
+          const normalizedRoadmap =
+            parsed.roadmap && Array.isArray(parsed.roadmap.days)
+              ? {
+                  ...parsed.roadmap,
+                  days: parsed.roadmap.days.map((d) => ({
+                    ...d,
+                    quests: Array.isArray(d.quests)
+                      ? d.quests.map((q) => normalizeQuest(q))
+                      : [],
+                  })),
+                }
+              : null;
+
           return {
             ...fallback,
             ...parsed,
@@ -630,12 +880,12 @@
             lastStrikeDate: streakEval.isStreakBroken ? null : lastStrikeDate,
             restProtectedDate: streakEval.isStreakBroken ? null : restProtectedDate,
             currentDate,
-            roadmap: parsed.roadmap || null,
+            roadmap: normalizedRoadmap,
             habits:
               Array.isArray(parsed.habits) && parsed.habits.length > 0
                 ? parsed.habits
                 : fallback.habits,
-            quests: Array.isArray(parsed.quests) ? parsed.quests : fallback.quests,
+            quests: normalizedQuests,
           };
         } catch (err) {
           return getInitialState();
@@ -649,7 +899,7 @@
       }
 
       // ============================================================================
-      // 2. PDF PARSER, UNLIMITED DURATION ESTIMATOR & GEMINI AI ROADMAP GENERATOR
+      // 3. PDF PARSER, DURATION ESTIMATOR & ENRICHED ONE-SHOT GENERATOR
       // ============================================================================
       const DAYS_OF_WEEK = [
         { id: 1, short: 'Sen', label: 'Senin' },
@@ -759,6 +1009,32 @@
         return `${total} Hari`;
       }
 
+      function extractKeyConceptsFromText(rawText, maxConcepts = 24) {
+        if (!rawText || rawText.trim().length < 20) return [];
+        const tokens = rawText
+          .replace(/[^a-zA-Z0-9+#._/-]+/g, ' ')
+          .split(/\s+/)
+          .map((t) => t.replace(/^[._/-]+|[._/-]+$/g, '').trim())
+          .filter(
+            (t) =>
+              t.length >= 4 &&
+              t.length <= 28 &&
+              !/^\d+$/.test(t) &&
+              !TITLE_STOPWORDS.has(t.toLowerCase())
+          );
+        const freq = new Map();
+        const displayForm = new Map();
+        for (const token of tokens) {
+          const lower = token.toLowerCase();
+          freq.set(lower, (freq.get(lower) || 0) + 1);
+          if (!displayForm.has(lower)) displayForm.set(lower, token);
+        }
+        return Array.from(freq.entries())
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, maxConcepts)
+          .map(([lower]) => displayForm.get(lower));
+      }
+
       function extractCandidateTopics(rawText) {
         if (!rawText || rawText.trim().length < 25) return [];
         const segments = rawText
@@ -802,8 +1078,9 @@
             wordCount,
             isEmptyOrMinimal,
             extractedTopics: extractCandidateTopics(fullText),
+            extractedConcepts: extractKeyConceptsFromText(fullText),
             warningMessage: isEmptyOrMinimal
-              ? 'Teks PDF kosong atau sangat sedikit (kemungkinan berupa scan gambar/diagram). Mode Fallback Aman diaktifkan.'
+              ? 'Teks PDF kosong atau sangat sedikit (kemungkinan berupa scan gambar/diagram). Mode Fallback Aman diaktifkan: template objective & steps tetap dibuat otomatis.'
               : null,
           };
         } catch (err) {
@@ -814,6 +1091,7 @@
             wordCount: 0,
             isEmptyOrMinimal: true,
             extractedTopics: [],
+            extractedConcepts: [],
             warningMessage: 'Tidak dapat membaca teks dari PDF ini. Mode Fallback Aman diaktifkan.',
           };
         }
@@ -877,56 +1155,72 @@
         };
       }
 
-      function getDefaultMilestones(endGoalTitle = '', extractedTopics = []) {
+      function getDefaultMilestones(endGoalTitle = '', extractedTopics = [], pdfConcepts = []) {
         if (Array.isArray(extractedTopics) && extractedTopics.length >= 2) {
           return extractedTopics.map((topic, idx) => ({
             id: `ms-${idx + 1}`,
             title: topic,
             description: `Menguasai konsep teknis, studi kasus, dan latihan terukur pada topik "${topic}".`,
             measurableOutcome: `Target Terukur: 1 rangkuman utuh + minimal 3 latihan/implementasi "${topic}" selesai 100%.`,
+            keyConcepts: [
+              ...deriveConceptsFromTitle(topic, 3),
+              ...(pdfConcepts || []).slice(idx * 2, idx * 2 + 2),
+            ].slice(0, 4),
           }));
         }
         const cleanGoal = (endGoalTitle || 'Tujuan Akhir Utama').trim();
+        const goalConcepts = deriveConceptsFromTitle(cleanGoal, 4);
         return [
           {
             id: 'ms-1',
             title: `Fase 1: Fondasi, Pemetaan Kurikulum & Setup — ${cleanGoal}`,
             description: 'Menyiapkan seluruh tools, memahami kerangka dasar, dan menyelesaikan latihan fundamental.',
             measurableOutcome: 'Target Terukur: Lingkungan kerja siap 100% + 5 konsep dasar terdokumentasi & teruji.',
+            keyConcepts: goalConcepts.length > 0 ? goalConcepts : ['Setup Lingkungan', 'Konsep Fundamental'],
           },
           {
             id: 'ms-2',
             title: 'Fase 2: Penguasaan Komponen Inti & Latihan Terstruktur',
             description: 'Mempelajari mekanisme inti secara mendalam melalui latihan harian yang terukur.',
             measurableOutcome: 'Target Terukur: Menyelesaikan minimal 10 latihan terarah & 1 mini-prototype berfungsi.',
+            keyConcepts: ['Arsitektur Inti', 'Modularisasi', 'Best Practices'],
           },
           {
             id: 'ms-3',
             title: 'Fase 3: Implementasi Proyek Nyata & Pemecahan Masalah',
             description: 'Membangun studi kasus/proyek nyata dari awal hingga berjalan sesuai standar.',
             measurableOutcome: 'Target Terukur: 1 proyek portofolio utama selesai dengan fitur inti berjalan tanpa bug.',
+            keyConcepts: ['Studi Kasus', 'Debugging', 'Integrasi Sistem'],
           },
           {
             id: 'ms-4',
             title: 'Fase 4: Evaluasi, Pengujian Akhir & Finalisasi Target',
             description: 'Melakukan pengujian menyeluruh, refactoring/perbaikan, dan merampungkan Tujuan Akhir.',
             measurableOutcome: 'Target Terukur: Seluruh checklist evaluasi akhir lulus 100% & siap dipublikasikan.',
+            keyConcepts: ['Testing & QA', 'Optimasi', 'Deployment'],
           },
         ];
       }
 
-      function distributeMilestonesAcrossDays(rawMilestones, durationDays) {
+      function distributeMilestonesAcrossDays(rawMilestones, durationDays, pdfConcepts = []) {
         const safeDuration = Math.max(1, Number(durationDays) || 90);
         const validList =
           Array.isArray(rawMilestones) && rawMilestones.length > 0
             ? rawMilestones.filter((m) => m && m.title && m.title.trim())
-            : getDefaultMilestones();
+            : getDefaultMilestones('', [], pdfConcepts);
         const count = validList.length;
         const distributed = [];
         for (let i = 0; i < count; i++) {
           const startDay = Math.floor((i * safeDuration) / count) + 1;
           const nextStart = Math.floor(((i + 1) * safeDuration) / count) + 1;
           const endDay = Math.max(startDay, Math.min(safeDuration, nextStart - 1));
+          const itemConcepts =
+            Array.isArray(validList[i].keyConcepts) && validList[i].keyConcepts.length > 0
+              ? validList[i].keyConcepts
+              : [
+                  ...deriveConceptsFromTitle(validList[i].title, 3),
+                  ...(pdfConcepts || []).slice(i * 2, i * 2 + 2),
+                ].slice(0, 4);
           distributed.push({
             id: validList[i].id || `ms-${i + 1}`,
             order: i + 1,
@@ -939,6 +1233,7 @@
               `Target Terukur: Tuntaskan seluruh sub-modul & deliverable Tahap ${i + 1} sebelum Hari ke-${
                 i === count - 1 ? safeDuration : endDay
               }.`,
+            keyConcepts: itemConcepts.length > 0 ? itemConcepts : ['Konsep Teknis', 'Implementasi'],
             subModules: Array.isArray(validList[i].subModules) ? validList[i].subModules : [],
             startDay,
             endDay: i === count - 1 ? safeDuration : endDay,
@@ -953,6 +1248,7 @@
         dailyMinutes,
         activeDayIndexInMilestone,
         totalActiveDaysInMilestone,
+        pdfConcepts = [],
       }) {
         const totalMins = Math.max(15, Number(dailyMinutes) || 60);
         const subModules = Array.isArray(milestone.subModules) ? milestone.subModules : [];
@@ -969,60 +1265,59 @@
         const sessionNumber = activeDayIndexInMilestone;
         const subTopicTitle = subMod?.topic
           ? subMod.topic
-          : `${milestone.title} (Bagian #${sessionNumber})`;
+          : `${milestone.title} (Sesi #${sessionNumber})`;
 
-        if (totalMins <= 35) {
-          const m1 = Math.round(totalMins * 0.6);
-          const m2 = Math.max(5, totalMins - m1);
-          return [
-            {
-              id: `rm-d${dayNumber}-q1`,
-              title: subMod?.studyAction
-                ? `${subMod.studyAction} — [${subTopicTitle}]`
-                : `Pelajari & Bedah Konsep: ${subTopicTitle} (${m1} Menit Fokus)`,
-              measurableTarget:
-                subMod?.measurableTarget ||
-                'Target Terukur: 1 catatan ringkasan konsep + minimal 2 contoh kasus dipahami.',
-              estimatedMinutes: m1,
-              xp: Math.max(20, Math.round(m1 * 1.2)),
-              category: 'Intelligence',
-              completed: false,
-              completedAt: null,
-              isOptional: false,
-              milestoneId: milestone.id,
-            },
-            {
-              id: `rm-d${dayNumber}-q2`,
-              title: subMod?.practiceDeliverable
-                ? `${subMod.practiceDeliverable}`
-                : `Latihan Terukur & Evaluasi Sesi #${sessionNumber}: ${subTopicTitle}`,
-              measurableTarget:
-                subMod?.reviewMetric ||
-                'Target Terukur: Selesaikan 1 output latihan nyata & cek 3 poin pemahaman.',
-              estimatedMinutes: m2,
-              xp: Math.max(15, Math.round(m2 * 1.2)),
-              category: 'Discipline',
-              completed: false,
-              completedAt: null,
-              isOptional: false,
-              milestoneId: milestone.id,
-            },
-          ];
-        }
+        const baseConcepts =
+          Array.isArray(subMod?.keyConcepts) && subMod.keyConcepts.length > 0
+            ? subMod.keyConcepts
+            : Array.isArray(milestone.keyConcepts) && milestone.keyConcepts.length > 0
+            ? milestone.keyConcepts
+            : [...deriveConceptsFromTitle(subTopicTitle, 3), ...(pdfConcepts || []).slice(0, 2)];
+        const resolvedConcepts = baseConcepts.slice(0, 5);
 
         const m1 = Math.round(totalMins * 0.4);
         const m2 = Math.round(totalMins * 0.4);
         const m3 = Math.max(10, totalMins - m1 - m2);
 
+        const q1Id = `rm-d${dayNumber}-q1`;
+        const q2Id = `rm-d${dayNumber}-q2`;
+        const q3Id = `rm-d${dayNumber}-q3`;
+
+        const q1Fallback = buildFallbackQuestDetail({
+          questId: q1Id,
+          type: 'study',
+          topic: subTopicTitle,
+          minutes: m1,
+          concepts: resolvedConcepts,
+          isContinuation: sessionNumber > 1,
+        });
+        const q2Fallback = buildFallbackQuestDetail({
+          questId: q2Id,
+          type: 'practice',
+          topic: subTopicTitle,
+          minutes: m2,
+          concepts: resolvedConcepts,
+        });
+        const q3Fallback = buildFallbackQuestDetail({
+          questId: q3Id,
+          type: 'review',
+          topic: subTopicTitle,
+          minutes: m3,
+          concepts: resolvedConcepts,
+        });
+
         return [
           {
-            id: `rm-d${dayNumber}-q1`,
+            id: q1Id,
             title: subMod?.studyAction
               ? `[Sesi #${sessionNumber}] ${subMod.studyAction}`
               : `[Sesi #${sessionNumber}] Pelajari Materi & Bedah Teknis: ${subTopicTitle}`,
-            measurableTarget:
-              subMod?.measurableTarget ||
-              `Target Terukur: Rangkum minimal 3-5 poin kunci dari "${subTopicTitle}" dalam ${m1} menit.`,
+            objective: subMod?.studyObjective || subMod?.measurableTarget || q1Fallback.objective,
+            steps:
+              Array.isArray(subMod?.studySteps) && subMod.studySteps.length >= 2
+                ? normalizeSteps(q1Id, subMod.studySteps)
+                : q1Fallback.steps,
+            keyConcepts: resolvedConcepts,
             estimatedMinutes: m1,
             xp: Math.max(25, Math.round(m1 * 1.1)),
             category: 'Intelligence',
@@ -1032,13 +1327,20 @@
             milestoneId: milestone.id,
           },
           {
-            id: `rm-d${dayNumber}-q2`,
+            id: q2Id,
             title: subMod?.practiceDeliverable
               ? `[Praktik #${sessionNumber}] ${subMod.practiceDeliverable}`
-              : `[Praktik #${sessionNumber}] Eksekusi Latihan / Buat Output Konkret: ${subTopicTitle}`,
-            measurableTarget: subMod?.practiceDeliverable
-              ? `Output Terukur: ${subMod.practiceDeliverable} selesai 100% dalam ${m2} menit.`
-              : 'Output Terukur: 1 latihan praktik / implementasi selesai dan berjalan baik.',
+              : `[Praktik #${sessionNumber}] Eksekusi Latihan & Output Konkret: ${subTopicTitle}`,
+            objective:
+              subMod?.practiceObjective ||
+              (subMod?.practiceDeliverable
+                ? `Menghasilkan output nyata: ${subMod.practiceDeliverable} selesai dan teruji dalam ${m2} menit.`
+                : q2Fallback.objective),
+            steps:
+              Array.isArray(subMod?.practiceSteps) && subMod.practiceSteps.length >= 2
+                ? normalizeSteps(q2Id, subMod.practiceSteps)
+                : q2Fallback.steps,
+            keyConcepts: resolvedConcepts,
             estimatedMinutes: m2,
             xp: Math.max(25, Math.round(m2 * 1.25)),
             category: 'Discipline',
@@ -1048,13 +1350,16 @@
             milestoneId: milestone.id,
           },
           {
-            id: `rm-d${dayNumber}-q3`,
+            id: q3Id,
             title: subMod?.reviewMetric
               ? `[Evaluasi #${sessionNumber}] ${subMod.reviewMetric}`
-              : `[Evaluasi #${sessionNumber}] Uji Pemahaman & Catat Progres Terukur (${subTopicTitle})`,
-            measurableTarget:
-              subMod?.reviewMetric ||
-              `Target Terukur: Verifikasi hasil latihan hari ke-${dayNumber} & tulis 1 checklist perbaikan.`,
+              : `[Evaluasi #${sessionNumber}] Uji Pemahaman & Catat Progres (${subTopicTitle})`,
+            objective: subMod?.reviewObjective || subMod?.reviewMetric || q3Fallback.objective,
+            steps:
+              Array.isArray(subMod?.reviewSteps) && subMod.reviewSteps.length >= 2
+                ? normalizeSteps(q3Id, subMod.reviewSteps)
+                : q3Fallback.steps,
+            keyConcepts: resolvedConcepts,
             estimatedMinutes: m3,
             xp: Math.max(15, Math.round(m3 * 1.1)),
             category: 'Wisdom',
@@ -1067,11 +1372,21 @@
       }
 
       function buildRestDayQuests({ dayNumber, milestone }) {
+        const questId = `rm-d${dayNumber}-rest-q1`;
+        const detail = buildFallbackQuestDetail({
+          questId,
+          type: 'rest',
+          topic: milestone.title,
+          minutes: 15,
+          concepts: milestone.keyConcepts || deriveConceptsFromTitle(milestone.title),
+        });
         return [
           {
-            id: `rm-d${dayNumber}-rest-q1`,
-            title: `(Opsional — Rest Day) Review Ringan 10-15 Menit: Flashcard / Catatan "${milestone.title}"`,
-            measurableTarget: 'Opsional: Baca ulang 1 halaman catatan tanpa beban (Streak tetap aman!).',
+            id: questId,
+            title: `(Opsional — Rest Day) Review Ringan 10-15 Menit: "${milestone.title}"`,
+            objective: detail.objective,
+            steps: detail.steps,
+            keyConcepts: detail.keyConcepts,
             estimatedMinutes: 15,
             xp: 20,
             category: 'Vitality',
@@ -1093,6 +1408,7 @@
         generatedMode,
         generatorMessage,
         pdfMeta,
+        pdfConcepts = [],
       }) {
         const safeDuration = Math.max(1, Number(durationDays) || 90);
         const safeDailyMinutes = Math.max(15, Number(dailyMinutes) || 60);
@@ -1149,6 +1465,7 @@
                     milestoneCurrentActiveIdx[activeMilestone.id] || 1,
                   totalActiveDaysInMilestone:
                     milestoneActiveCounts[activeMilestone.id] || 1,
+                  pdfConcepts,
                 })
               : buildRestDayQuests({ dayNumber: d, milestone: activeMilestone }),
           });
@@ -1171,6 +1488,7 @@
                 pageCount: pdfMeta.pageCount,
                 wordCount: pdfMeta.wordCount,
                 isEmptyOrMinimal: pdfMeta.isEmptyOrMinimal,
+                extractedConcepts: pdfConcepts.slice(0, 15),
               }
             : null,
           milestones,
@@ -1186,15 +1504,22 @@
         dailyMinutes = 60,
         durationDays = 90,
         startDateISO = formatDateISO(new Date()),
-        fallbackReason = 'Jadwal dibuat dengan Local Smart Fallback (Tambahkan Gemini API Key di Navbar untuk langkah AI yang lebih spesifik & terukur).',
+        fallbackReason = 'Jadwal dibuat dengan Local Smart Fallback lengkap dengan Objective, Steps & Key Concepts (0 Token).',
       }) {
         const safeDuration = Math.max(1, Number(durationDays) || 90);
         const extractedTopics = pdfMeta && pdfMeta.text ? extractCandidateTopics(pdfMeta.text) : [];
+        const pdfConcepts =
+          pdfMeta?.extractedConcepts && pdfMeta.extractedConcepts.length > 0
+            ? pdfMeta.extractedConcepts
+            : pdfMeta?.text
+            ? extractKeyConceptsFromText(pdfMeta.text)
+            : deriveConceptsFromTitle(endGoalTitle, 6);
+
         const seedMilestones =
           Array.isArray(manualMilestones) && manualMilestones.some((m) => m && m.title && m.title.trim())
             ? manualMilestones
-            : getDefaultMilestones(endGoalTitle, extractedTopics);
-        const milestones = distributeMilestonesAcrossDays(seedMilestones, safeDuration);
+            : getDefaultMilestones(endGoalTitle, extractedTopics, pdfConcepts);
+        const milestones = distributeMilestonesAcrossDays(seedMilestones, safeDuration, pdfConcepts);
 
         return assembleScheduleFromMilestones({
           endGoalTitle,
@@ -1206,6 +1531,7 @@
           generatedMode: 'local_fallback',
           generatorMessage: fallbackReason,
           pdfMeta,
+          pdfConcepts,
         });
       }
 
@@ -1222,6 +1548,12 @@
         const { apiKey } = getConfiguredApiKey();
         const safeDuration = Math.max(1, Number(durationDays) || 90);
         const safeDailyMinutes = Math.max(15, Number(dailyMinutes) || 60);
+        const pdfConcepts =
+          pdfMeta?.extractedConcepts && pdfMeta.extractedConcepts.length > 0
+            ? pdfMeta.extractedConcepts
+            : pdfMeta?.text
+            ? extractKeyConceptsFromText(pdfMeta.text)
+            : deriveConceptsFromTitle(endGoalTitle, 6);
 
         if (!useAiIfAvailable || !apiKey) {
           return generateLocalFallbackRoadmap({
@@ -1247,27 +1579,24 @@
             : '';
 
         const prompt = `Kamu adalah Senior Technical & Mastery Curriculum Architect untuk aplikasi "Game of Life".
-Buatkan kurikulum bertahap yang SANGAT KONKRET, SPESIFIK, dan TERUKUR DENGAN ANGKA JELAS untuk:
+Buatkan kurikulum bertahap yang SANGAT KONKRET, SPESIFIK, dan TERUKUR untuk:
 - Tujuan Akhir (End Goal): "${endGoalTitle}"
 - Jangka Waktu Total: ${safeDuration} hari (~${+(safeDuration / 30).toFixed(1)} bulan)
 - Durasi Belajar per Hari Aktif: ${safeDailyMinutes} menit/hari (${activeDays.length} hari aktif/minggu)
-- Referensi Milestone Awal dari User:
+- Referensi Milestone Awal:
 ${manualHints}
 - Materi / Silabus PDF:
 ${pdfSnippet}
 
 ATURAN WAJIB:
-1. Buat tepat ${targetMilestoneCount} Fase Anak Tangga (milestones) yang membagi ${safeDuration} hari secara proporsional.
+1. Buat tepat ${targetMilestoneCount} Fase Anak Tangga (milestones) yang membagi ${safeDuration} hari.
 2. Setiap milestone WAJIB memiliki:
-   - "title": Judul fase yang spesifik dan konkret
-   - "description": Penjelasan konkret apa yang dipelajari dan dibangun
-   - "measurableOutcome": Indikator kelulusan terukur dengan angka jelas
-   - "subModules": Array berisi 5 sampai 7 sub-modul konkret secara berurutan. Setiap sub-modul WAJIB punya:
-     * "topic": Nama materi/topik spesifik
-     * "studyAction": Langkah belajar konkret & terukur untuk sesi ${Math.round(safeDailyMinutes * 0.4)} menit
-     * "practiceDeliverable": Tugas praktik/latihan nyata untuk sesi ${Math.round(safeDailyMinutes * 0.4)} menit dengan angka output nyata
-     * "measurableTarget": Kriteria selesai yang bisa dihitung jelas
-     * "reviewMetric": Cara menguji/mengevaluasi hasil belajar dalam ${Math.max(10, Math.round(safeDailyMinutes * 0.2))} menit
+   - "title", "description", "measurableOutcome", "keyConcepts" (array 3-5 konsep teknis)
+   - "subModules": Array 5-6 sub-modul berurutan, masing-masing punya:
+     * "topic", "keyConcepts" (array 2-4 kata kunci teknis)
+     * "studyAction", "studyObjective", "studySteps" (array 3 langkah kerja mikro)
+     * "practiceDeliverable", "practiceObjective", "practiceSteps" (array 3 langkah kerja mikro)
+     * "reviewMetric", "reviewObjective", "reviewSteps" (array 2-3 langkah kerja mikro)
 
 Keluarkan HANYA JSON valid dengan format:
 {
@@ -1275,16 +1604,23 @@ Keluarkan HANYA JSON valid dengan format:
     {
       "id": "ms-1",
       "order": 1,
-      "title": "Fase 1: ...",
+      "title": "...",
       "description": "...",
-      "measurableOutcome": "Target Terukur: ...",
+      "measurableOutcome": "...",
+      "keyConcepts": ["Konsep A", "Konsep B"],
       "subModules": [
         {
           "topic": "...",
+          "keyConcepts": ["Konsep A", "Konsep B"],
           "studyAction": "...",
+          "studyObjective": "...",
+          "studySteps": ["Langkah 1...", "Langkah 2...", "Langkah 3..."],
           "practiceDeliverable": "...",
-          "measurableTarget": "...",
-          "reviewMetric": "..."
+          "practiceObjective": "...",
+          "practiceSteps": ["Langkah 1...", "Langkah 2...", "Langkah 3..."],
+          "reviewMetric": "...",
+          "reviewObjective": "...",
+          "reviewSteps": ["Langkah 1...", "Langkah 2..."]
         }
       ]
     }
@@ -1298,7 +1634,8 @@ Keluarkan HANYA JSON valid dengan format:
           }
           const distributedMilestones = distributeMilestonesAcrossDays(
             data.milestones,
-            safeDuration
+            safeDuration,
+            pdfConcepts
           );
           return assembleScheduleFromMilestones({
             endGoalTitle,
@@ -1308,8 +1645,9 @@ Keluarkan HANYA JSON valid dengan format:
             durationDays: safeDuration,
             startDateISO,
             generatedMode: 'ai_oneshot',
-            generatorMessage: `Kurikulum konkret ${safeDuration} hari berhasil disusun oleh Gemini AI (${modelUsed}) dengan target terukur di setiap tahap!`,
+            generatorMessage: `Kurikulum konkret ${safeDuration} hari berhasil disusun oleh Gemini AI (${modelUsed}) lengkap dengan Objective, Steps & Key Concepts!`,
             pdfMeta,
+            pdfConcepts,
           });
         } catch (error) {
           return generateLocalFallbackRoadmap({
@@ -1320,7 +1658,7 @@ Keluarkan HANYA JSON valid dengan format:
             dailyMinutes: safeDailyMinutes,
             durationDays: safeDuration,
             startDateISO,
-            fallbackReason: `Gagal memanggil Gemini API (${error.message}). Sistem otomatis menggunakan Safe Local Fallback Generator.`,
+            fallbackReason: `Gagal memanggil Gemini API (${error.message}). Sistem otomatis menggunakan Safe Local Fallback Generator lengkap dengan Objective & Steps.`,
           });
         }
       }
@@ -1366,7 +1704,7 @@ Keluarkan HANYA JSON valid dengan struktur:
       }
 
       // ============================================================================
-      // 3. KOMPONEN UI DASHBOARD, SMART ROADMAP & KEBIASAAN BAIK
+      // 4. KOMPONEN UI DASHBOARD, EXPANDABLE QUESTS & HIERARCHY PLANNER
       // ============================================================================
 
       function EndGoalCard({ endGoal, onUpdateEndGoal }) {
@@ -1656,19 +1994,29 @@ Keluarkan HANYA JSON valid dengan struktur:
       function DailyQuestsSection({
         quests,
         onToggleQuest,
+        onToggleQuestStep,
         onAddQuest,
         onDeleteQuest,
-        hasStrikeToday,
         roadmap = null,
         onAdvanceDay = null,
         onOpenRoadmapTab = null,
       }) {
+        const [expandedQuestIds, setExpandedQuestIds] = useState(() => {
+          const firstId = quests?.[0]?.id;
+          return firstId ? { [firstId]: true } : {};
+        });
         const [showAddModal, setShowAddModal] = useState(false);
         const [title, setTitle] = useState('');
-        const [measurableTarget, setMeasurableTarget] = useState('');
+        const [objective, setObjective] = useState('');
+        const [stepsText, setStepsText] = useState('');
+        const [conceptsText, setConceptsText] = useState('');
         const [xp, setXp] = useState(30);
         const [estimatedMinutes, setEstimatedMinutes] = useState(30);
         const [category, setCategory] = useState('Intelligence');
+
+        const toggleExpandQuest = (questId) => {
+          setExpandedQuestIds((prev) => ({ ...prev, [questId]: !prev[questId] }));
+        };
 
         const completedCount = quests.filter((q) => q.completed).length;
         const totalCount = quests.length;
@@ -1692,17 +2040,22 @@ Keluarkan HANYA JSON valid dengan struktur:
         const handleCreateQuest = (e) => {
           e.preventDefault();
           if (!title.trim()) return;
+          const customSteps = stepsText.split('\n').map((s) => s.trim()).filter(Boolean);
+          const customConcepts = conceptsText.split(',').map((c) => c.trim()).filter(Boolean);
+
           onAddQuest({
             title: title.trim(),
-            measurableTarget:
-              measurableTarget.trim() ||
-              `Target Terukur: Selesaikan dalam ${estimatedMinutes || 30} menit fokus penuh.`,
+            objective: objective.trim(),
+            steps: customSteps,
+            keyConcepts: customConcepts,
             xp: Math.max(5, Number(xp) || 30),
             estimatedMinutes: Math.max(5, Number(estimatedMinutes) || 30),
             category,
           });
           setTitle('');
-          setMeasurableTarget('');
+          setObjective('');
+          setStepsText('');
+          setConceptsText('');
           setShowAddModal(false);
         };
 
@@ -1733,9 +2086,7 @@ Keluarkan HANYA JSON valid dengan struktur:
                   </span>
                 </div>
                 <p className="mt-1 text-xs text-slate-500">
-                  {currentRoadmapDay
-                    ? `Fokus Hari ke-${currentDayNum} (${currentRoadmapDay.dayName}): ${currentRoadmapDay.milestoneTitle}`
-                    : 'Selesaikan langkah-langkah terukur hari ini untuk meraih XP dan menjaga Daily Strike.'}
+                  Klik pada kartu misi untuk membuka/menutup (expand/collapse) rincian Objective, Key Concepts, dan checklist Steps (0 Token).
                 </p>
               </div>
 
@@ -1773,68 +2124,87 @@ Keluarkan HANYA JSON valid dengan struktur:
                 className="mt-5 space-y-3.5 rounded-xl border border-indigo-100 bg-indigo-50/30 p-4 sm:p-5"
               >
                 <h3 className="text-xs font-bold uppercase text-indigo-900">
-                  ➕ Tambah Misi Harian Spesifik
+                  ➕ Tambah Misi Harian Baru (Otomatis Membuat Objective &amp; Steps Jika Dikosongkan)
                 </h3>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700">
-                      Langkah / Misi Konkret *
+                      Judul Misi Harian *
                     </label>
                     <input
                       type="text"
                       value={title}
                       onChange={(e) => setTitle(e.target.value)}
-                      placeholder="Contoh: Kerjakan 3 Latihan Asynchronous JavaScript"
+                      placeholder="Contoh: Implementasi Autentikasi JWT & Middleware"
                       className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm"
                       autoFocus
                     />
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700">
-                      Target Terukur (Indikator Selesai)
+                      Objective (Tujuan &amp; Target Output Nyata)
                     </label>
                     <input
                       type="text"
-                      value={measurableTarget}
-                      onChange={(e) => setMeasurableTarget(e.target.value)}
-                      placeholder="Contoh: 3 fungsi berjalan tanpa bug & lulus uji input"
+                      value={objective}
+                      onChange={(e) => setObjective(e.target.value)}
+                      placeholder="Opsional (otomatis dibuat jika kosong)"
                       className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm"
                     />
                   </div>
                 </div>
-                <div className="grid grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700">Menit</label>
-                    <input
-                      type="number"
-                      min={5}
-                      value={estimatedMinutes}
-                      onChange={(e) => setEstimatedMinutes(e.target.value)}
-                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-bold"
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Langkah Kerja Mikro / Steps (1 baris = 1 langkah, opsional)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={stepsText}
+                      onChange={(e) => setStepsText(e.target.value)}
+                      placeholder={'Buat endpoint login\nVerifikasi token di middleware'}
+                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700">XP</label>
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Key Concepts (Pisahkan koma, opsional)
+                    </label>
                     <input
-                      type="number"
-                      min={5}
-                      value={xp}
-                      onChange={(e) => setXp(e.target.value)}
-                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-bold"
+                      type="text"
+                      value={conceptsText}
+                      onChange={(e) => setConceptsText(e.target.value)}
+                      placeholder="Contoh: JWT, Middleware, REST Security"
+                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-1.5 text-xs"
                     />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">Kategori</label>
-                    <select
-                      value={category}
-                      onChange={(e) => setCategory(e.target.value)}
-                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
-                    >
-                      <option value="Intelligence">Intelligence</option>
-                      <option value="Discipline">Discipline</option>
-                      <option value="Wisdom">Wisdom</option>
-                      <option value="Vitality">Vitality</option>
-                    </select>
+                    <div className="mt-2 grid grid-cols-3 gap-2">
+                      <input
+                        type="number"
+                        min={5}
+                        value={estimatedMinutes}
+                        onChange={(e) => setEstimatedMinutes(e.target.value)}
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold"
+                        title="Menit"
+                      />
+                      <input
+                        type="number"
+                        min={5}
+                        value={xp}
+                        onChange={(e) => setXp(e.target.value)}
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold"
+                        title="XP"
+                      />
+                      <select
+                        value={category}
+                        onChange={(e) => setCategory(e.target.value)}
+                        className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs"
+                      >
+                        <option value="Intelligence">Intelligence</option>
+                        <option value="Discipline">Discipline</option>
+                        <option value="Wisdom">Wisdom</option>
+                        <option value="Vitality">Vitality</option>
+                      </select>
+                    </div>
                   </div>
                 </div>
                 <div className="flex justify-end gap-2">
@@ -1877,70 +2247,154 @@ Keluarkan HANYA JSON valid dengan struktur:
               </div>
             )}
 
-            <ul className="mt-5 space-y-3">
-              {quests.map((quest) => (
-                <li
-                  key={quest.id}
-                  className={`flex items-center justify-between gap-3 rounded-xl border p-4 ${
-                    quest.completed
-                      ? 'border-emerald-200 bg-emerald-50/40'
-                      : 'border-slate-200 bg-white hover:border-indigo-200'
-                  }`}
-                >
-                  <label className="flex flex-1 cursor-pointer items-start gap-3.5 select-none">
-                    <input
-                      type="checkbox"
-                      checked={quest.completed}
-                      onChange={() => onToggleQuest(quest.id)}
-                      className="mt-1 h-4 w-4 rounded border-slate-300 text-indigo-600"
-                    />
-                    <div className="flex-1">
-                      <p
-                        className={`text-sm font-bold sm:text-base ${
-                          quest.completed ? 'text-slate-500 line-through' : 'text-slate-900'
-                        }`}
-                      >
-                        {quest.title}
-                      </p>
-                      {quest.measurableTarget && (
-                        <p className="mt-1 text-xs text-slate-600">
-                          🎯 {quest.measurableTarget}
-                        </p>
-                      )}
-                      <div className="mt-2 flex flex-wrap items-center gap-2">
-                        {quest.category && (
-                          <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
-                            {quest.category}
-                          </span>
-                        )}
-                        {quest.estimatedMinutes && (
-                          <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
-                            ⏱️ {quest.estimatedMinutes} Menit
-                          </span>
-                        )}
-                        {quest.isOptional && (
-                          <span className="rounded-md bg-sky-100 px-2 py-0.5 text-[11px] font-semibold text-sky-800">
-                            Opsional (Rest Day)
-                          </span>
-                        )}
+            <ul className="mt-5 space-y-3.5">
+              {quests.map((rawQuest) => {
+                const quest = normalizeQuest(rawQuest);
+                const isExpanded = Boolean(expandedQuestIds[quest.id]);
+                const steps = Array.isArray(quest.steps) ? quest.steps : [];
+                const completedStepsCount = steps.filter((s) => s.completed).length;
+                const keyConcepts = Array.isArray(quest.keyConcepts) ? quest.keyConcepts : [];
+
+                return (
+                  <li
+                    key={quest.id}
+                    className={`rounded-xl border transition-all ${
+                      quest.completed
+                        ? 'border-emerald-200 bg-emerald-50/30'
+                        : 'border-slate-200 bg-white hover:border-indigo-200'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-3 p-4">
+                      <div className="flex flex-1 items-start gap-3.5">
+                        <input
+                          type="checkbox"
+                          checked={quest.completed}
+                          onChange={() => onToggleQuest(quest.id)}
+                          className="mt-1 h-4 w-4 cursor-pointer rounded border-slate-300 text-indigo-600"
+                        />
+                        <div
+                          onClick={() => toggleExpandQuest(quest.id)}
+                          className="flex-1 cursor-pointer select-none"
+                        >
+                          <p
+                            className={`text-sm font-bold sm:text-base ${
+                              quest.completed ? 'text-slate-500 line-through' : 'text-slate-900'
+                            }`}
+                          >
+                            {quest.title}
+                          </p>
+                          <div className="mt-2 flex flex-wrap items-center gap-2">
+                            {quest.category && (
+                              <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+                                {quest.category}
+                              </span>
+                            )}
+                            {quest.estimatedMinutes && (
+                              <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
+                                ⏱️ {quest.estimatedMinutes} Menit
+                              </span>
+                            )}
+                            {steps.length > 0 && (
+                              <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
+                                ☑️ Steps: {completedStepsCount}/{steps.length}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <span className="rounded-xl bg-indigo-50 px-2.5 py-1 text-xs font-bold text-indigo-700">
+                          ⚡ +{quest.xp} XP
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => toggleExpandQuest(quest.id)}
+                          className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                        >
+                          {isExpanded ? 'Tutup ▲' : 'Detail ▼'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteQuest(quest.id)}
+                          className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                        >
+                          🗑️
+                        </button>
                       </div>
                     </div>
-                  </label>
 
-                  <div className="flex shrink-0 items-center gap-2">
-                    <span className="rounded-xl bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-700">
-                      ⚡ +{quest.xp} XP
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => onDeleteQuest(quest.id)}
-                      className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                    >
-                      🗑️
-                    </button>
-                  </div>
-                </li>
-              ))}
+                    {isExpanded && (
+                      <div className="border-t border-slate-200/70 bg-slate-50/70 px-4 py-3.5 sm:px-5">
+                        <div className="rounded-xl border border-slate-200/80 bg-white p-3">
+                          <p className="text-[11px] font-bold uppercase tracking-wider text-indigo-700">
+                            🎯 Objective &amp; Target Output Sesi Ini
+                          </p>
+                          <p className="mt-1 text-xs leading-relaxed text-slate-700">
+                            {quest.objective}
+                          </p>
+                        </div>
+
+                        {keyConcepts.length > 0 && (
+                          <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                            <span className="text-[11px] font-bold text-slate-500">
+                              🏷️ Key Concepts:
+                            </span>
+                            {keyConcepts.map((concept, idx) => (
+                              <span
+                                key={idx}
+                                className="rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-800"
+                              >
+                                {concept}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        {steps.length > 0 && (
+                          <div className="mt-3">
+                            <p className="mb-2 flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                              <span>Langkah Kerja Mikro (Sub-Tasks Checklist)</span>
+                              <span>
+                                {completedStepsCount} / {steps.length} Selesai
+                              </span>
+                            </p>
+                            <ul className="space-y-1.5">
+                              {steps.map((step, sIdx) => (
+                                <li
+                                  key={step.id || sIdx}
+                                  className={`flex items-start gap-2.5 rounded-lg border px-3 py-2 text-xs ${
+                                    step.completed
+                                      ? 'border-emerald-200 bg-emerald-50/60 text-slate-500 line-through'
+                                      : 'border-slate-200 bg-white text-slate-800'
+                                  }`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(step.completed)}
+                                    onChange={() =>
+                                      onToggleQuestStep && onToggleQuestStep(quest.id, step.id)
+                                    }
+                                    className="mt-0.5 h-4 w-4 cursor-pointer rounded border-slate-300 text-indigo-600"
+                                  />
+                                  <span
+                                    onClick={() =>
+                                      onToggleQuestStep && onToggleQuestStep(quest.id, step.id)
+                                    }
+                                    className="flex-1 cursor-pointer select-none"
+                                  >
+                                    <strong>Langkah {sIdx + 1}:</strong> {step.text}
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           </section>
         );
@@ -2085,33 +2539,6 @@ Keluarkan HANYA JSON valid dengan struktur:
                     />
                   </div>
                 </div>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  <div className="sm:col-span-2">
-                    <label className="block text-xs font-semibold text-slate-700">Kategori</label>
-                    <select
-                      value={category}
-                      onChange={(e) => setCategory(e.target.value)}
-                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
-                    >
-                      <option value="Discipline">Discipline (Disiplin)</option>
-                      <option value="Vitality">Vitality (Kesehatan &amp; Fisik)</option>
-                      <option value="Wisdom">Wisdom (Wawasan &amp; Bacaan)</option>
-                      <option value="Intelligence">Intelligence (Fokus &amp; Skill)</option>
-                      <option value="Mindfulness">Mindfulness (Mental &amp; Refleksi)</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">Bobot XP</label>
-                    <input
-                      type="number"
-                      min={5}
-                      max={100}
-                      value={xp}
-                      onChange={(e) => setXp(e.target.value)}
-                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-bold"
-                    />
-                  </div>
-                </div>
                 <div className="flex justify-end gap-2">
                   <button
                     type="button"
@@ -2178,11 +2605,6 @@ Keluarkan HANYA JSON valid dengan struktur:
                       <span className="rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-800">
                         🔥 {habit.streak || 0} Hari
                       </span>
-                      {(habit.bestStreak || 0) > 0 && (
-                        <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
-                          🏆 Rekor: {habit.bestStreak}
-                        </span>
-                      )}
                     </div>
                     <span className="rounded-lg bg-indigo-50 px-2.5 py-1 text-xs font-bold text-indigo-700">
                       ⚡ +{habit.xp} XP
@@ -2202,6 +2624,7 @@ Keluarkan HANYA JSON valid dengan struktur:
         onApplyRoadmap,
         onAdvanceDay,
         onUpdateRoadmapMilestones,
+        onToggleQuestStep,
         onOpenApiKeyModal,
         apiKeyInfo,
       }) {
@@ -2220,14 +2643,24 @@ Keluarkan HANYA JSON valid dengan struktur:
         );
         const [newMilestoneTitle, setNewMilestoneTitle] = useState('');
         const [isGenerating, setIsGenerating] = useState(false);
-        const [isEditingActiveMilestones, setIsEditingActiveMilestones] = useState(false);
-        const [previewDayNumber, setPreviewDayNumber] = useState(
-          () => (Number(roadmap?.currentDay) || 1) + 1
-        );
+
+        const [expandedMilestones, setExpandedMilestones] = useState({});
+        const [expandedDays, setExpandedDays] = useState({});
+        const [expandedQuests, setExpandedQuests] = useState({});
 
         useEffect(() => {
           if (endGoal?.title) setGoalInput(endGoal.title);
         }, [endGoal?.title]);
+
+        useEffect(() => {
+          if (!roadmap || !Array.isArray(roadmap.milestones)) return;
+          const cDay = Number(roadmap.currentDay) || 1;
+          const activeMs =
+            roadmap.milestones.find((m) => cDay >= m.startDay && cDay <= m.endDay) ||
+            roadmap.milestones[0];
+          if (activeMs) setExpandedMilestones((prev) => ({ ...prev, [activeMs.id]: true }));
+          setExpandedDays((prev) => ({ ...prev, [cDay]: true }));
+        }, [roadmap?.id, roadmap?.currentDay]);
 
         const handleToggleDay = (dayId) => {
           setActiveDays((prev) => {
@@ -2246,7 +2679,9 @@ Keluarkan HANYA JSON valid dengan struktur:
           const extracted = await extractPdfTextFromFile(file);
           setPdfMeta(extracted);
           if (extracted.extractedTopics && extracted.extractedTopics.length >= 2) {
-            setManualMilestones(getDefaultMilestones(goalInput, extracted.extractedTopics));
+            setManualMilestones(
+              getDefaultMilestones(goalInput, extracted.extractedTopics, extracted.extractedConcepts)
+            );
           }
           setIsParsingPdf(false);
         };
@@ -2304,9 +2739,6 @@ Keluarkan HANYA JSON valid dengan struktur:
         const currentDayNum = Number(roadmap?.currentDay) || 1;
         const totalDaysNum = Number(roadmap?.durationDays) || 1;
         const currentDayObj = roadmap?.days?.find((d) => Number(d.dayNumber) === currentDayNum);
-        const inspectedDayObj = roadmap?.days?.find(
-          (d) => Number(d.dayNumber) === Number(previewDayNumber)
-        );
         const activeApiKey = apiKeyInfo || getConfiguredApiKey();
 
         return (
@@ -2328,7 +2760,7 @@ Keluarkan HANYA JSON valid dengan struktur:
                     )}
                   </div>
                   <p className="mt-0.5 text-xs text-slate-500">
-                    Kurikulum AI jangka panjang (3–5+ bulan / bebas tanpa limit) dengan langkah konkret &amp; indikator terukur
+                    Hierarki Peta Jalan: Anak Tangga &rarr; Hari Aktif &rarr; Daftar Misi &rarr; Rincian Objective &amp; Steps (0 Token)
                   </p>
                 </div>
               </div>
@@ -2361,7 +2793,7 @@ Keluarkan HANYA JSON valid dengan struktur:
                   ⚠️ Konfirmasi Aman Sebelum Reset / Generate Ulang
                 </h3>
                 <p className="mt-1 text-xs text-amber-800">
-                  Kamu sedang berada di <strong>Hari ke-{currentDayNum} dari {totalDaysNum}</strong>. Membuat ulang jadwal akan mereset urutan hari kembali ke Hari ke-1 (Total XP, Level, Kebiasaan Baik, dan Daily Strike tetap aman).
+                  Kamu sedang berada di <strong>Hari ke-{currentDayNum} dari {totalDaysNum}</strong>. Membuat ulang jadwal akan mereset urutan hari kembali ke Hari ke-1.
                 </p>
                 <div className="mt-3 flex gap-2">
                   <button
@@ -2387,190 +2819,208 @@ Keluarkan HANYA JSON valid dengan struktur:
             )}
 
             {roadmap && !isConfiguring && (
-              <div className="mt-5 space-y-6">
-                <div
-                  className={`flex flex-col justify-between gap-4 rounded-xl border p-4 sm:flex-row sm:items-center ${
-                    currentDayObj?.isRestDay
-                      ? 'border-sky-200 bg-sky-50/70 text-sky-950'
-                      : 'border-indigo-100 bg-indigo-50/40 text-slate-900'
-                  }`}
-                >
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs font-bold uppercase tracking-wider text-indigo-700">
-                        Hari ke-{currentDayNum} dari {totalDaysNum} ({currentDayObj?.dayName})
-                      </span>
-                      {currentDayObj?.isRestDay ? (
-                        <span className="rounded-full bg-sky-100 px-2.5 py-0.5 text-[11px] font-bold text-sky-800">
-                          ☕ Rest / Recovery Day (Streak Aman)
-                        </span>
-                      ) : (
-                        <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
-                          🔥 Hari Belajar Aktif • Target {roadmap.dailyMinutes} Menit
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-1 text-sm font-bold text-slate-900">
-                      Fokus Anak Tangga: {currentDayObj?.milestoneTitle}
-                    </p>
-                    <p className="mt-0.5 text-xs text-slate-600">{roadmap.generatorMessage}</p>
-                  </div>
-                </div>
+              <div className="mt-5 space-y-5">
+                <ol className="space-y-4">
+                  {roadmap.milestones.map((ms) => {
+                    const isCurrentMs = currentDayNum >= ms.startDay && currentDayNum <= ms.endDay;
+                    const isPastMs = currentDayNum > ms.endDay;
+                    const isMsExpanded = Boolean(expandedMilestones[ms.id]);
+                    const milestoneDays = (roadmap.days || []).filter(
+                      (d) => d.dayNumber >= ms.startDay && d.dayNumber <= ms.endDay
+                    );
 
-                <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-                  <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-4 sm:p-5 lg:col-span-7">
-                    <div className="flex items-center justify-between">
-                      <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                        🪜 Urutan Anak Tangga (Milestones) &amp; Target Terukur
-                      </h3>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setManualMilestones(roadmap.milestones);
-                          setIsEditingActiveMilestones((p) => !p);
-                        }}
-                        className="text-xs font-semibold text-indigo-600"
+                    return (
+                      <li
+                        key={ms.id}
+                        className={`overflow-hidden rounded-2xl border ${
+                          isCurrentMs
+                            ? 'border-indigo-300 bg-white shadow-sm'
+                            : isPastMs
+                            ? 'border-emerald-200 bg-emerald-50/20'
+                            : 'border-slate-200 bg-white'
+                        }`}
                       >
-                        {isEditingActiveMilestones ? 'Tutup Editor' : 'Edit Milestone Manual'}
-                      </button>
-                    </div>
-
-                    {isEditingActiveMilestones ? (
-                      <div className="mt-3 space-y-2 rounded-xl border border-indigo-100 bg-white p-3">
-                        {manualMilestones.map((m, idx) => (
-                          <div key={m.id || idx} className="flex items-center gap-2">
-                            <span className="text-xs font-bold text-slate-400">#{idx + 1}</span>
-                            <input
-                              type="text"
-                              value={m.title}
-                              onChange={(e) =>
-                                setManualMilestones((prev) =>
-                                  prev.map((item) =>
-                                    item.id === m.id ? { ...item, title: e.target.value } : item
-                                  )
-                                )
-                              }
-                              className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
-                            />
-                          </div>
-                        ))}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onUpdateRoadmapMilestones(
-                              distributeMilestonesAcrossDays(manualMilestones, roadmap.durationDays)
-                            );
-                            setIsEditingActiveMilestones(false);
-                          }}
-                          className="mt-2 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white"
+                        <div
+                          onClick={() =>
+                            setExpandedMilestones((p) => ({ ...p, [ms.id]: !p[ms.id] }))
+                          }
+                          className="flex cursor-pointer flex-col justify-between gap-3 p-4 hover:bg-slate-50 sm:flex-row sm:items-center sm:p-5"
                         >
-                          Simpan Perubahan Milestone
-                        </button>
-                      </div>
-                    ) : (
-                      <ol className="mt-3.5 space-y-3">
-                        {roadmap.milestones.map((ms) => {
-                          const isCurrent = currentDayNum >= ms.startDay && currentDayNum <= ms.endDay;
-                          const isPast = currentDayNum > ms.endDay;
-                          return (
-                            <li
-                              key={ms.id}
-                              className={`flex items-start justify-between gap-3 rounded-xl border p-3.5 ${
-                                isCurrent
-                                  ? 'border-indigo-300 bg-white shadow-sm'
-                                  : isPast
-                                  ? 'border-emerald-200 bg-emerald-50/40'
-                                  : 'border-slate-200/70 bg-white/70'
-                              }`}
-                            >
-                              <div>
-                                <p className="text-xs font-bold text-slate-900 sm:text-sm">
-                                  Tahap {ms.order}: {ms.title}
-                                </p>
-                                <p className="mt-0.5 text-xs text-slate-600">{ms.description}</p>
-                                {ms.measurableOutcome && (
-                                  <p className="mt-1.5 rounded-lg bg-indigo-50/70 px-2.5 py-1 text-[11px] font-semibold text-indigo-900">
-                                    🎯 {ms.measurableOutcome}
-                                  </p>
-                                )}
-                              </div>
-                              <span className="shrink-0 rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-700">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="rounded-full bg-indigo-600 px-2.5 py-0.5 text-xs font-bold text-white">
+                                Tahap {ms.order}
+                              </span>
+                              <h4 className="text-sm font-bold text-slate-900 sm:text-base">
+                                {ms.title}
+                              </h4>
+                              <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700">
                                 Hari {ms.startDay}–{ms.endDay}
                               </span>
-                            </li>
-                          );
-                        })}
-                      </ol>
-                    )}
-                  </div>
-
-                  <div className="flex flex-col justify-between rounded-xl border border-slate-200/80 bg-slate-50/50 p-4 sm:p-5 lg:col-span-5">
-                    <div>
-                      <div className="flex items-center justify-between gap-2">
-                        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                          ⏭️ Pratinjau Jadwal Harian
-                        </h3>
-                        <div className="flex items-center gap-1 text-xs">
-                          <span className="text-slate-500">Hari:</span>
-                          <input
-                            type="number"
-                            min={1}
-                            max={totalDaysNum}
-                            value={previewDayNumber}
-                            onChange={(e) =>
-                              setPreviewDayNumber(
-                                Math.min(totalDaysNum, Math.max(1, Number(e.target.value) || 1))
-                              )
-                            }
-                            className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-center text-xs font-bold text-indigo-700"
-                          />
-                          <span className="text-slate-400">/ {totalDaysNum}</span>
-                        </div>
-                      </div>
-
-                      {inspectedDayObj && (
-                        <div className="mt-3.5 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-                          <div className="flex items-center justify-between">
-                            <span className="text-xs font-bold text-indigo-700">
-                              Hari ke-{inspectedDayObj.dayNumber} ({inspectedDayObj.dayName})
-                            </span>
-                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold">
-                              {inspectedDayObj.isRestDay ? 'Rest / Recovery Day' : `${inspectedDayObj.targetMinutes} Menit`}
-                            </span>
+                            </div>
+                            <p className="mt-1 text-xs text-slate-600">{ms.description}</p>
+                            {ms.measurableOutcome && (
+                              <p className="mt-1.5 inline-block rounded-lg bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-900">
+                                🎯 {ms.measurableOutcome}
+                              </p>
+                            )}
                           </div>
-                          <p className="mt-1.5 text-xs font-bold text-slate-800">
-                            Tahap: {inspectedDayObj.milestoneTitle}
-                          </p>
-                          <ul className="mt-3 space-y-2 border-t border-slate-100 pt-2">
-                            {inspectedDayObj.quests.map((q) => (
-                              <li key={q.id} className="rounded-lg bg-slate-50 p-2 text-xs text-slate-700">
-                                <div className="flex justify-between gap-2">
-                                  <span className="font-semibold text-slate-900">• {q.title}</span>
-                                  <span className="shrink-0 font-bold text-indigo-700">
-                                    {q.estimatedMinutes}m • +{q.xp}XP
-                                  </span>
-                                </div>
-                                {q.measurableTarget && (
-                                  <p className="mt-1 text-[11px] text-slate-500">🎯 {q.measurableTarget}</p>
-                                )}
-                              </li>
-                            ))}
-                          </ul>
+                          <span className="self-end rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-600 sm:self-center">
+                            {isMsExpanded ? 'Tutup Hari ▲' : `Lihat ${milestoneDays.length} Hari ▼`}
+                          </span>
                         </div>
-                      )}
-                    </div>
 
-                    {currentDayNum < totalDaysNum && (
-                      <button
-                        type="button"
-                        onClick={onAdvanceDay}
-                        className="mt-4 w-full rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white hover:bg-indigo-600"
-                      >
-                        ⏩ Maju ke Hari Berikutnya (Hari ke-{currentDayNum + 1} / {totalDaysNum})
-                      </button>
-                    )}
-                  </div>
-                </div>
+                        {isMsExpanded && (
+                          <div className="border-t border-slate-200 bg-slate-50/60 p-4 space-y-2.5">
+                            {milestoneDays.map((dayObj) => {
+                              const isDayExpanded = Boolean(expandedDays[dayObj.dayNumber]);
+                              const isToday = Number(dayObj.dayNumber) === currentDayNum;
+                              const dayQuests = (dayObj.quests || []).map((q) => normalizeQuest(q));
+
+                              return (
+                                <div
+                                  key={dayObj.dayNumber}
+                                  className={`rounded-xl border ${
+                                    isToday ? 'border-indigo-300 bg-white' : 'border-slate-200 bg-white/90'
+                                  }`}
+                                >
+                                  <div
+                                    onClick={() =>
+                                      setExpandedDays((p) => ({
+                                        ...p,
+                                        [dayObj.dayNumber]: !p[dayObj.dayNumber],
+                                      }))
+                                    }
+                                    className="flex cursor-pointer flex-wrap items-center justify-between gap-2 px-4 py-3 hover:bg-slate-50"
+                                  >
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span className="rounded-lg bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-800">
+                                        Hari ke-{dayObj.dayNumber} ({dayObj.dayName})
+                                      </span>
+                                      {dayObj.isRestDay ? (
+                                        <span className="rounded-full bg-sky-100 px-2.5 py-0.5 text-[11px] font-bold text-sky-800">
+                                          ☕ Rest / Recovery Day
+                                        </span>
+                                      ) : (
+                                        <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
+                                          ⏱️ {dayObj.targetMinutes} Menit • {dayQuests.length} Misi
+                                        </span>
+                                      )}
+                                    </div>
+                                    <span className="text-xs font-semibold text-slate-500">
+                                      {isDayExpanded ? '▲' : '▼'}
+                                    </span>
+                                  </div>
+
+                                  {isDayExpanded && (
+                                    <div className="border-t border-slate-100 bg-slate-50/40 p-3.5 space-y-2.5">
+                                      {dayQuests.map((q) => {
+                                        const isQExpanded =
+                                          expandedQuests[q.id] !== undefined
+                                            ? Boolean(expandedQuests[q.id])
+                                            : true;
+                                        const qSteps = Array.isArray(q.steps) ? q.steps : [];
+
+                                        return (
+                                          <div
+                                            key={q.id}
+                                            className="rounded-xl border border-slate-200 bg-white p-3.5"
+                                          >
+                                            <div
+                                              onClick={() =>
+                                                setExpandedQuests((p) => ({
+                                                  ...p,
+                                                  [q.id]: !isQExpanded,
+                                                }))
+                                              }
+                                              className="flex cursor-pointer items-start justify-between gap-2"
+                                            >
+                                              <div>
+                                                <p className="text-xs font-bold text-slate-900 sm:text-sm">
+                                                  {q.title}
+                                                </p>
+                                                <div className="mt-1 flex flex-wrap gap-1.5">
+                                                  <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-semibold">
+                                                    ⏱️ {q.estimatedMinutes}m
+                                                  </span>
+                                                  <span className="rounded bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
+                                                    ⚡ +{q.xp} XP
+                                                  </span>
+                                                </div>
+                                              </div>
+                                              <span className="text-[11px] font-semibold text-slate-500">
+                                                {isQExpanded ? 'Tutup ▲' : 'Rincian ▼'}
+                                              </span>
+                                            </div>
+
+                                            {isQExpanded && (
+                                              <div className="mt-3 space-y-2.5 border-t border-slate-100 pt-3">
+                                                <div className="rounded-lg bg-indigo-50/50 p-2.5 text-xs">
+                                                  <p className="font-bold text-indigo-900">🎯 Objective:</p>
+                                                  <p className="mt-0.5 text-slate-700">{q.objective}</p>
+                                                </div>
+                                                {Array.isArray(q.keyConcepts) && q.keyConcepts.length > 0 && (
+                                                  <div className="flex flex-wrap items-center gap-1.5">
+                                                    <span className="text-[11px] font-bold text-slate-500">
+                                                      🏷️ Key Concepts:
+                                                    </span>
+                                                    {q.keyConcepts.map((kc, kIdx) => (
+                                                      <span
+                                                        key={kIdx}
+                                                        className="rounded border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-800"
+                                                      >
+                                                        {kc}
+                                                      </span>
+                                                    ))}
+                                                  </div>
+                                                )}
+                                                {qSteps.length > 0 && (
+                                                  <ul className="space-y-1">
+                                                    {qSteps.map((st, stIdx) => (
+                                                      <li
+                                                        key={st.id || stIdx}
+                                                        className={`flex items-start gap-2 rounded-lg border px-2.5 py-1.5 text-xs ${
+                                                          st.completed
+                                                            ? 'border-emerald-200 bg-emerald-50/50 text-slate-500 line-through'
+                                                            : 'border-slate-200 bg-slate-50/60 text-slate-800'
+                                                        }`}
+                                                      >
+                                                        <input
+                                                          type="checkbox"
+                                                          checked={Boolean(st.completed)}
+                                                          onChange={() =>
+                                                            onToggleQuestStep &&
+                                                            onToggleQuestStep(
+                                                              q.id,
+                                                              st.id,
+                                                              dayObj.dayNumber
+                                                            )
+                                                          }
+                                                          className="mt-0.5 h-3.5 w-3.5 cursor-pointer rounded border-slate-300 text-indigo-600"
+                                                        />
+                                                        <span className="flex-1">
+                                                          <strong>Langkah {stIdx + 1}:</strong> {st.text}
+                                                        </span>
+                                                      </li>
+                                                    ))}
+                                                  </ul>
+                                                )}
+                                              </div>
+                                            )}
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ol>
               </div>
             )}
 
@@ -2580,13 +3030,8 @@ Keluarkan HANYA JSON valid dengan struktur:
                   <div>
                     <p className="text-xs font-bold text-indigo-950 sm:text-sm">
                       {activeApiKey.source !== 'none'
-                        ? '✅ Gemini AI Aktif — Siap Menyusun Langkah Konkret & Target Terukur!'
+                        ? '✅ Gemini AI Aktif — Siap Menyusun Objective, Steps & Key Concepts!'
                         : '💡 Hubungkan Gemini API Key Kamu untuk Kurikulum AI yang Lebih Konkret & Terukur'}
-                    </p>
-                    <p className="mt-0.5 text-xs text-indigo-800">
-                      {activeApiKey.source !== 'none'
-                        ? 'Gemini akan memecah Tujuan Akhir dan PDF kamu menjadi fase, sub-modul spesifik, dan indikator angka yang jelas.'
-                        : 'Klik tombol "Atur Gemini API Key" untuk memasukkan key kamu (atau langsung Generate dengan Local Smart Fallback).'}
                     </p>
                   </div>
                   {onOpenApiKeyModal && (
@@ -2613,7 +3058,6 @@ Keluarkan HANYA JSON valid dengan struktur:
                         className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-medium"
                       />
                     </div>
-
                     <div>
                       <label className="block text-xs font-bold uppercase text-slate-700">
                         3. Hari Aktif Belajar ({activeDays.length} Hari/Minggu)
@@ -2661,22 +3105,6 @@ Keluarkan HANYA JSON valid dengan struktur:
                         className="sr-only"
                       />
                     </label>
-                    {pdfMeta && (
-                      <div
-                        className={`mt-2 rounded-xl border p-3 text-xs ${
-                          pdfMeta.isEmptyOrMinimal
-                            ? 'border-amber-300 bg-amber-50 text-amber-900'
-                            : 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                        }`}
-                      >
-                        <p className="font-bold">
-                          {pdfMeta.fileName} ({pdfMeta.pageCount} Hal • {pdfMeta.wordCount} Kata)
-                        </p>
-                        {pdfMeta.warningMessage && (
-                          <p className="mt-1 text-[11px]">{pdfMeta.warningMessage}</p>
-                        )}
-                      </div>
-                    )}
                   </div>
                 </div>
 
@@ -2700,13 +3128,6 @@ Keluarkan HANYA JSON valid dengan struktur:
                           {preset} Menit
                         </button>
                       ))}
-                      <input
-                        type="number"
-                        min={10}
-                        value={dailyMinutes}
-                        onChange={(e) => setDailyMinutes(e.target.value)}
-                        className="w-20 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold"
-                      />
                     </div>
                   </div>
 
@@ -2739,9 +3160,6 @@ Keluarkan HANYA JSON valid dengan struktur:
                         onChange={(e) => setDurationDays(e.target.value)}
                         className="w-28 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-sm font-bold"
                       />
-                      <span className="text-xs font-semibold text-slate-600">
-                        Hari (Bebas Tanpa Batas Maksimum)
-                      </span>
                       <button
                         type="button"
                         onClick={handleAutoRecommendDuration}
@@ -2750,53 +3168,6 @@ Keluarkan HANYA JSON valid dengan struktur:
                         ✨ Sarankan Durasi Otomatis
                       </button>
                     </div>
-                    {estimationResult && (
-                      <div className="mt-2 rounded-xl border border-indigo-200 bg-indigo-50 p-2.5 text-xs text-indigo-950">
-                        <p className="font-bold">
-                          💡 Disarankan: {formatDurationDaysLabel(estimationResult.recommendedDurationDays)} ({estimationResult.requiredActiveDays} Hari Aktif + {estimationResult.estimatedRestDays} Rest Day)
-                        </p>
-                        <p className="mt-0.5 text-[11px]">{estimationResult.rationale}</p>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="rounded-xl border border-slate-200 bg-white p-4">
-                  <h3 className="text-xs font-bold uppercase text-slate-700">
-                    6. Referensi Anak Tangga / Fase Utama (Bisa Diedit Manual atau Diperkaya oleh Gemini AI)
-                  </h3>
-                  <div className="mt-2.5 space-y-2">
-                    {manualMilestones.map((ms, idx) => (
-                      <div key={ms.id || idx} className="flex items-center gap-2">
-                        <span className="text-xs font-bold text-indigo-600">#{idx + 1}</span>
-                        <input
-                          type="text"
-                          value={ms.title}
-                          onChange={(e) =>
-                            setManualMilestones((prev) =>
-                              prev.map((m) => (m.id === ms.id ? { ...m, title: e.target.value } : m))
-                            )
-                          }
-                          className="flex-1 rounded-xl border border-slate-300 px-3 py-1.5 text-xs"
-                        />
-                      </div>
-                    ))}
-                  </div>
-                  <div className="mt-2.5 flex gap-2">
-                    <input
-                      type="text"
-                      value={newMilestoneTitle}
-                      onChange={(e) => setNewMilestoneTitle(e.target.value)}
-                      placeholder="Ketik judul anak tangga baru..."
-                      className="flex-1 rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleAddManualMilestone}
-                      className="rounded-xl border border-slate-200 bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-700"
-                    >
-                      + Tambah Fase
-                    </button>
                   </div>
                 </div>
 
@@ -2817,10 +3188,10 @@ Keluarkan HANYA JSON valid dengan struktur:
                   >
                     🚀{' '}
                     {isGenerating
-                      ? 'Menyusun Kurikulum Konkret dengan Gemini AI...'
+                      ? 'Menyusun Objective, Steps & Key Concepts...'
                       : activeApiKey.source !== 'none'
                       ? `Generate Jadwal ${durationDays} Hari dengan Gemini AI`
-                      : `Generate Jadwal ${durationDays} Hari (Mode Lokal)`}
+                      : `Generate Jadwal ${durationDays} Hari (Mode Lokal Lengkap)`}
                   </button>
                 </div>
               </form>
@@ -2863,7 +3234,7 @@ Keluarkan HANYA JSON valid dengan struktur:
             title: updated.source !== 'none' ? 'Gemini API Key Berhasil Disimpan!' : 'Gemini API Key Dihapus',
             message:
               updated.source !== 'none'
-                ? 'Sekarang kamu bisa membuat kurikulum konkret jangka panjang & rekomendasi kebiasaan dengan Gemini AI.'
+                ? 'Sekarang kamu bisa membuat kurikulum konkret jangka panjang (Objective, Steps, Key Concepts) dengan Gemini AI.'
                 : 'Aplikasi kembali menggunakan mode Local Smart Fallback.',
           });
         };
@@ -2873,11 +3244,6 @@ Keluarkan HANYA JSON valid dengan struktur:
             ...prev,
             endGoal: { ...prev.endGoal, ...updatedGoal, updatedAt: prev.currentDate },
           }));
-          setBanner({
-            tone: 'indigo',
-            title: 'Tujuan Akhir Diperbarui',
-            message: 'End Goal aktif telah disimpan ke localStorage.',
-          });
         }, []);
 
         const handleApplyRoadmap = useCallback((newRoadmap) => {
@@ -2916,19 +3282,28 @@ Keluarkan HANYA JSON valid dengan struktur:
           });
         }, []);
 
-        const handleAddQuest = useCallback(({ title, measurableTarget, xp, estimatedMinutes, category }) => {
-          const newQuest = {
-            id: `quest-${Date.now()}`,
-            title,
-            measurableTarget,
-            xp: Number(xp),
-            estimatedMinutes: Number(estimatedMinutes) || 30,
-            category: category || 'Intelligence',
-            completed: false,
-            completedAt: null,
-          };
-          setGameState((prev) => ({ ...prev, quests: [...prev.quests, newQuest] }));
+        const handleToggleQuestStep = useCallback((questId, stepId, dayNumber = null) => {
+          setGameState((prev) => toggleQuestStep(prev, questId, stepId, dayNumber));
         }, []);
+
+        const handleAddQuest = useCallback(
+          ({ title, objective, steps, keyConcepts, xp, estimatedMinutes, category }) => {
+            const newQuest = normalizeQuest({
+              id: `quest-${Date.now()}`,
+              title,
+              objective,
+              steps,
+              keyConcepts,
+              xp: Number(xp),
+              estimatedMinutes: Number(estimatedMinutes) || 30,
+              category: category || 'Intelligence',
+              completed: false,
+              completedAt: null,
+            });
+            setGameState((prev) => ({ ...prev, quests: [...prev.quests, newQuest] }));
+          },
+          []
+        );
 
         const handleDeleteQuest = useCallback((questId) => {
           setGameState((prev) => ({
@@ -2972,11 +3347,6 @@ Keluarkan HANYA JSON valid dengan struktur:
             ...prev,
             habits: [...(prev.habits || []), ...newHabits],
           }));
-          setBanner({
-            tone: 'emerald',
-            title: `${newHabits.length} Kebiasaan Baik dari Gemini AI Ditambahkan!`,
-            message: 'Rekomendasi kebiasaan terukur sesuai Tujuan Akhirmu telah masuk ke daftar.',
-          });
         }, []);
 
         const handleDeleteHabit = useCallback((habitId) => {
@@ -3008,7 +3378,7 @@ Keluarkan HANYA JSON valid dengan struktur:
               setBanner({
                 tone: 'indigo',
                 title: `Berpindah ke ${formatDisplayDate(nextState.currentDate)}`,
-                message: 'Misi & kebiasaan hari ini telah dimuat dari localStorage.',
+                message: 'Misi & kebiasaan hari ini telah dimuat dari localStorage (0 Token).',
               });
             }
             return nextState;
@@ -3132,9 +3502,6 @@ Keluarkan HANYA JSON valid dengan struktur:
                         className="mt-1.5 w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm font-medium outline-none focus:border-indigo-500 focus:bg-white"
                         autoFocus
                       />
-                      <p className="mt-1.5 text-[11px] text-slate-500">
-                        Disimpan aman hanya di localStorage browser kamu untuk men-generate langkah kurikulum jangka panjang (3–5+ bulan) yang konkret &amp; terukur.
-                      </p>
                     </div>
                     <div className="flex items-center justify-end gap-2">
                       {apiKeyInfo.source === 'localStorage' && (
@@ -3212,10 +3579,10 @@ Keluarkan HANYA JSON valid dengan struktur:
                       ) : (
                         <>
                           <p className="text-xs font-bold text-slate-900 sm:text-sm">
-                            🗺️ Ingin Menyusun Jadwal Misi 3–5+ Bulan dengan Gemini AI?
+                            🗺️ Ingin Menyusun Jadwal Misi 3–5+ Bulan Lengkap dengan Objective &amp; Steps?
                           </p>
                           <p className="text-xs text-slate-500">
-                            Buka menu Smart Roadmap &amp; Planner untuk memecah Tujuan Akhirmu menjadi langkah harian yang konkret &amp; terukur.
+                            Buka menu Smart Roadmap &amp; Planner untuk memecah Tujuan Akhirmu menjadi langkah harian yang bisa dibuka-tutup.
                           </p>
                         </>
                       )}
@@ -3225,13 +3592,14 @@ Keluarkan HANYA JSON valid dengan struktur:
                       onClick={() => setActiveTab('roadmap')}
                       className="self-start rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-indigo-700 sm:self-center"
                     >
-                      {activeRoadmap ? 'Lihat Detail Roadmap' : 'Buka Smart Roadmap & Planner'}
+                      {activeRoadmap ? 'Buka Hierarki Roadmap' : 'Buka Smart Roadmap & Planner'}
                     </button>
                   </div>
 
                   <DailyQuestsSection
                     quests={gameState.quests}
                     onToggleQuest={handleToggleQuest}
+                    onToggleQuestStep={handleToggleQuestStep}
                     onAddQuest={handleAddQuest}
                     onDeleteQuest={handleDeleteQuest}
                     hasStrikeToday={hasStrikeToday}
@@ -3260,6 +3628,7 @@ Keluarkan HANYA JSON valid dengan struktur:
                   onApplyRoadmap={handleApplyRoadmap}
                   onAdvanceDay={() => handleAdvanceNextDay(1)}
                   onUpdateRoadmapMilestones={handleUpdateRoadmapMilestones}
+                  onToggleQuestStep={handleToggleQuestStep}
                   onOpenApiKeyModal={() => setShowApiKeyModal(true)}
                   apiKeyInfo={apiKeyInfo}
                 />
@@ -3280,7 +3649,7 @@ Keluarkan HANYA JSON valid dengan struktur:
 
             <footer className="border-t border-slate-200/70 bg-white py-4">
               <div className="mx-auto flex max-w-5xl flex-col items-center justify-between gap-2 px-4 text-xs text-slate-400 sm:flex-row sm:px-6 lg:px-8">
-                <span>Game of Life • Personal Gamification, Good Habits &amp; AI Roadmap Planner</span>
+                <span>Game of Life • Personal Gamification, Good Habits &amp; Expandable AI Roadmap Planner</span>
                 {!showConfirmResetModal ? (
                   <button
                     type="button"
